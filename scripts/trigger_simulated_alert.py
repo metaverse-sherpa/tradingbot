@@ -26,6 +26,32 @@ def get_nav_buttons(has_open=False, is_admin=False):
     from telegram_bot import get_nav_buttons as t_nav
     return t_nav(has_open, is_admin)
 
+def format_price(price, symbol=""):
+    """Formats price beautifully based on symbol type and magnitude."""
+    if not isinstance(price, (int, float)):
+        try:
+            price = float(price)
+        except Exception:
+            return str(price)
+            
+    symbol_str = str(symbol).upper()
+    if symbol_str and "/" not in symbol_str and ":" not in symbol_str and "USDT" not in symbol_str:
+        return f"{price:,.2f}"
+        
+    if price >= 1000:
+        return f"{price:,.2f}"
+    elif price >= 1:
+        return f"{price:,.4f}"
+    else:
+        return f"{price:.8f}".rstrip('0').rstrip('.') or "0"
+
+def get_currency(symbol):
+    """Determines simulated trade currency base."""
+    symbol_str = str(symbol).upper()
+    if symbol_str and "/" not in symbol_str and ":" not in symbol_str and "USDT" not in symbol_str:
+        return "USD"
+    return "USDT"
+
 async def main():
     print("🏔️ Starting manual Forward Test alert trigger script...")
     
@@ -110,17 +136,20 @@ async def main():
         print(f"⚠️ Chart generation failed (falling back to text-only alert): {e}")
 
     # 5. Broadcast simulated entry alert
+    currency = get_currency(symbol)
     entry_msg = (
-        f"🏔️ *NEW SIMULATED SIGNAL!* (Forward Test)\n"
-        f"🤖 *Strategy:* `{strategy_name}`\n\n"
-        f"Symbol: *{symbol}*\n"
-        f"Direction: *LONG 📈*\n"
-        f"Risk Setting: `1.5%`\n"
-        f"Simulated Entry: `{entry:.8f}`\n"
-        f"Take Profit (TP): `{tp:.8f}`\n"
-        f"Stop Loss (SL): `{sl:.8f}`\n\n"
-        f"Simulated Position Size: `{position_size_units:.4f}` units (~${position_size_usd:.2f} USD)\n"
-        f"Current Simulated Balance: *${sim_balance:,.2f} USDT*"
+        f"🏔️ *NEW SIMULATED SIGNAL* (Forward Test)\n"
+        f"───────────────────────────────\n"
+        f"Symbol:        *{symbol}*\n"
+        f"Strategy:      *{strategy_name}*\n"
+        f"Direction:     *LONG 📈*\n"
+        f"Risk Setting:  `1.5%`\n\n"
+        f"Simulated Entry: `{format_price(entry, symbol)}`\n"
+        f"Take Profit (TP): `{format_price(tp, symbol)}`\n"
+        f"Stop Loss (SL):   `{format_price(sl, symbol)}`\n\n"
+        f"Simulated Position Size: `{position_size_units:.4f}` units (~${position_size_usd:.2f} {currency})\n"
+        f"───────────────────────────────\n"
+        f"Current Simulated Balance: *${sim_balance:,.2f} {currency}*"
     )
     
     print("📣 Broadcasting Entry alert to Telegram...")
@@ -171,20 +200,24 @@ async def main():
     
     # 8. Broadcast simulated exit resolution alert
     # Since trigger_simulated_alert hardcodes a Take Profit exit, we format with the cheeky winning message
+    currency = get_currency(symbol)
     cheeky_note = (
-        f"\n\n🔥 *Look what you missed out on!* If you had been trading the *{strategy_name}* strategy, you would've earned *{pnl_pct:+.2f}%*! 🏆"
+        f"\n\n🏆 *Look what you missed out on!*\n"
+        f"If you had been trading the *{strategy_name}* strategy, you would've earned *{pnl_pct:+.2f}%*!"
     )
     
     exit_msg = (
-        f"🔔 *SIMULATED TRADE CLOSED!* (Forward Test)\n"
-        f"🏔️ _Global strategy tracker resolution_\n\n"
-        f"Symbol: *{symbol}*\n"
-        f"Direction: *LONG 📈*\n"
-        f"Exit Trigger: *TAKE PROFIT (TP)*\n\n"
-        f"Entry Price: `{entry:.8f}`\n"
-        f"Exit Price: `{tp:.8f}`\n"
-        f"Trade PnL: *{pnl_pct:+.2f}% ({pnl_usdt:+.2f} USDT)*\n\n"
-        f"Simulated Balance: *${new_bal:,.2f} USDT*"
+        f"📊 *SIMULATED TRADE CLOSED* (Forward Test)\n"
+        f"───────────────────────────────\n"
+        f"Symbol:        *{symbol}*\n"
+        f"Strategy:      *{strategy_name}*\n"
+        f"Direction:     *LONG 📈*\n"
+        f"Exit Trigger:  *TAKE PROFIT (TP)*\n\n"
+        f"Entry Price:   `{format_price(entry, symbol)}`\n"
+        f"Exit Price:    `{format_price(tp, symbol)}`\n"
+        f"Trade PnL:     *{pnl_pct:+.2f}%* ({pnl_usdt:+.2f} {currency})\n"
+        f"───────────────────────────────\n"
+        f"Simulated Balance:  *${new_bal:,.2f} {currency}*"
         f"{cheeky_note}"
     )
     
