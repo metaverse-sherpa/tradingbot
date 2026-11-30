@@ -114,6 +114,7 @@ def sync_firebase_user():
     except Exception as e:
         print(f"Could not load payments count in auth sync: {e}")
     safe_user["payments_count"] = payments_count
+    safe_user["recommendations_sort_by"] = user.get("recommendations_sort_by") or "actual_pnl"
 
 
     

@@ -32,6 +32,7 @@ export interface User {
   disabled_strategies?: string[];
   risk_profile?: string;
   investment_goal?: string;
+  recommendations_sort_by?: string;
 }
 
 const AUTH_CACHE_KEY = 'ms_auth_ui_cache';
