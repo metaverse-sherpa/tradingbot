@@ -974,46 +974,43 @@ const RecommendationsPage: React.FC = () => {
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {heldSymbols.has(String(rec.symbol || '').toUpperCase()) ? (
-                            <span className="text-[10px] font-bold bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 uppercase tracking-wider px-2 py-0.5 rounded-md whitespace-nowrap">
-                              Already Held
-                            </span>
-                          ) : (
-                            <>
-                              {heldSymbols.size > 0 && (
-                                <span className="text-[10px] font-bold bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 uppercase tracking-wider px-2 py-0.5 rounded-md whitespace-nowrap">
-                                  New Exposure
-                                </span>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => handleTrackInPortfolio(rec)}
-                                disabled={trackingRecId === rec.id}
-                                className="text-[10px] font-black bg-white/5 hover:bg-emerald-500/20 border border-white/10 hover:border-emerald-500/40 text-gray-200 hover:text-emerald-300 uppercase tracking-wider px-2 py-0.5 rounded-md transition-colors disabled:opacity-50 whitespace-nowrap"
-                                title={`Track ${rec.symbol} in your Portfolio`}
-                              >
-                                {trackingRecId === rec.id ? 'Adding...' : '+ Track'}
-                              </button>
-                            </>
-                          )}
-                          <span className="flex items-center gap-1 text-[11px] font-medium text-gray-400 whitespace-nowrap">
-                            <Clock size={11} />
-                            {getDurationString(rec.created_at)}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {heldSymbols.has(String(rec.symbol || '').toUpperCase()) ? (
+                          <span className="text-[10px] font-bold bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 uppercase tracking-wider px-2 py-0.5 rounded-md whitespace-nowrap">
+                            Already Held
                           </span>
-                          {rec.estimated_timeframe && (
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 bg-white/5 border border-white/10 px-1.5 py-0.5 rounded whitespace-nowrap">
-                              {rec.estimated_timeframe}
-                            </span>
-                          )}
-                        </div>
-
+                        ) : (
+                          <>
+                            {heldSymbols.size > 0 && (
+                              <span className="text-[10px] font-bold bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 uppercase tracking-wider px-2 py-0.5 rounded-md whitespace-nowrap">
+                                New Exposure
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleTrackInPortfolio(rec)}
+                              disabled={trackingRecId === rec.id}
+                              className="text-[10px] font-black bg-white/5 hover:bg-emerald-500/20 border border-white/10 hover:border-emerald-500/40 text-gray-200 hover:text-emerald-300 uppercase tracking-wider px-2 py-0.5 rounded-md transition-colors disabled:opacity-50 whitespace-nowrap"
+                              title={`Track ${rec.symbol} in your Portfolio`}
+                            >
+                              {trackingRecId === rec.id ? 'Adding...' : '+ Track'}
+                            </button>
+                          </>
+                        )}
                         {rrRatio !== null && (
-                          <span className="text-[10px] font-black text-purple-300 bg-purple-500/15 border border-purple-500/25 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">
+                          <span className="text-[10px] font-black text-purple-300 bg-purple-500/15 border border-purple-500/25 px-1.5 py-0.5 rounded whitespace-nowrap">
                             {rrRatio.toFixed(1)}:1 R:R
                           </span>
                         )}
+                        {rec.estimated_timeframe && (
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 bg-white/5 border border-white/10 px-1.5 py-0.5 rounded whitespace-nowrap">
+                            {rec.estimated_timeframe}
+                          </span>
+                        )}
+                        <span className="flex items-center gap-1 text-[11px] font-medium text-gray-400 whitespace-nowrap ml-auto">
+                          <Clock size={11} />
+                          {getDurationString(rec.created_at)}
+                        </span>
                       </div>
                     </div>
 
