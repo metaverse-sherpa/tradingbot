@@ -201,15 +201,50 @@ async def alpaca_fractional_monitor_engine(application):
                                 exit_reason = "STOP LOSS"
                                 exit_price = close_price if latest_price <= sl else sl
                             else:
-                                strategy_name = user.get("active_stock_strategy", "None")
-                                is_custom = strategy_name not in ["Mean Reversion Scalper", "Valkyrie Elite Scalper", "Sherpa Velocity Pullback", "None"]
-                                if is_custom:
-                                    strategy_config = database.get_custom_strategy_config(user_id=user.get('web_user_id'), name=strategy_name)
-                                    if strategy_config:
+                                # Only evaluate strategy dynamic exits for trades opened on a prior trading day
+                                # and never for AI Recommendations / manual holds (which use TP/SL only).
+                                trade_strategy = (trade.get("strategy") or "").strip()
+                                is_ai_rec_or_manual = (
+                                    trade_strategy.lower().startswith("ai rec")
+                                    or trade_strategy.lower() == "manual"
+                                )
+                                open_time_raw = trade.get("open_time") or 0
+                                open_ts_sec = (open_time_raw / 1000.0) if open_time_raw > 1e12 else float(open_time_raw)
+                                opened_today = False
+                                if open_ts_sec > 0:
+                                    opened_today = datetime.fromtimestamp(open_ts_sec, tz=tz_et).date() >= now_et.date()
+
+                                if not is_ai_rec_or_manual and not opened_today:
+                                    strategy_name = trade_strategy or user.get("active_stock_strategy", "None")
+                                    is_custom = strategy_name not in ["Mean Reversion Scalper", "Valkyrie Elite Scalper", "Sherpa Velocity Pullback", "None"]
+                                    if is_custom:
+                                        strategy_config = database.get_custom_strategy_config(user_id=user.get('web_user_id'), name=strategy_name)
+                                        if strategy_config:
+                                            import sqlite3
+                                            import pandas as pd
+                                            from custom_strategy_interpreter import CustomStrategyInterpreter
+                                            interpreter = CustomStrategyInterpreter(strategy_config)
+                                            db_conn_2 = sqlite3.connect("data/stock_daily_cache.db")
+                                            df = pd.read_sql_query("SELECT * FROM StockDailyData WHERE symbol = ? ORDER BY date ASC", db_conn_2, params=(sym,))
+                                            db_conn_2.close()
+                                            if len(df) >= 60:
+                                                df['date'] = pd.to_datetime(df['date'])
+                                                df.set_index('date', inplace=True)
+                                                df.sort_index(inplace=True)
+                                                today_str = datetime.now().strftime('%Y-%m-%d')
+                                                if pd.to_datetime(today_str) in df.index:
+                                                    df.loc[pd.to_datetime(today_str), 'close'] = close_price
+                                                else:
+                                                    new_row = pd.DataFrame({'close': [close_price], 'high': [high_price], 'low': [low_price], 'open': [daily_bar.get('o', close_price)], 'volume': [daily_bar.get('v', 0)]}, index=[pd.to_datetime(today_str)])
+                                                    df = pd.concat([df, new_row])
+                                                processed_df = interpreter.build_indicators(df)
+                                                if interpreter.evaluate_conditions(processed_df, len(processed_df)-1, interpreter.exit_conditions):
+                                                    exit_reason = f"Dynamic Exit ({strategy_name})"
+                                                    exit_price = close_price
+                                    elif strategy_name == "Sherpa Velocity Pullback":
+                                        # Built-in Sherpa Velocity Pullback Dynamic Exit
                                         import sqlite3
                                         import pandas as pd
-                                        from custom_strategy_interpreter import CustomStrategyInterpreter
-                                        interpreter = CustomStrategyInterpreter(strategy_config)
                                         db_conn_2 = sqlite3.connect("data/stock_daily_cache.db")
                                         df = pd.read_sql_query("SELECT * FROM StockDailyData WHERE symbol = ? ORDER BY date ASC", db_conn_2, params=(sym,))
                                         db_conn_2.close()
@@ -217,46 +252,26 @@ async def alpaca_fractional_monitor_engine(application):
                                             df['date'] = pd.to_datetime(df['date'])
                                             df.set_index('date', inplace=True)
                                             df.sort_index(inplace=True)
-                                            today_str = datetime.now().strftime('%Y-%m-%d')
-                                            if pd.to_datetime(today_str) in df.index:
-                                                df.loc[pd.to_datetime(today_str), 'close'] = close_price
-                                            else:
-                                                new_row = pd.DataFrame({'close': [close_price], 'high': [high_price], 'low': [low_price], 'open': [daily_bar.get('o', close_price)], 'volume': [daily_bar.get('v', 0)]}, index=[pd.to_datetime(today_str)])
-                                                df = pd.concat([df, new_row])
-                                            processed_df = interpreter.build_indicators(df)
-                                            if interpreter.evaluate_conditions(processed_df, len(processed_df)-1, interpreter.exit_conditions):
-                                                exit_reason = f"Dynamic Exit ({strategy_name})"
+                                            df['sma_5'] = df['close'].rolling(window=5).mean()
+                                            delta = df['close'].diff()
+                                            gain = delta.clip(lower=0)
+                                            loss = -delta.clip(upper=0)
+                                            avg_gain = gain.rolling(window=4).mean()
+                                            avg_loss = loss.rolling(window=4).mean()
+                                            rs = avg_gain / (avg_loss + 1e-10)
+                                            df['rsi'] = 100 - (100 / (1 + rs))
+                                            last_bar = df.iloc[-1]
+                                            if last_bar['close'] > last_bar['sma_5'] or last_bar['rsi'] > 70:
+                                                exit_reason = "Dynamic Exit (SMA5 or RSI > 70)"
                                                 exit_price = close_price
-                                else:
-                                    # Built-in Sherpa Velocity Pullback Dynamic Exit
-                                    import sqlite3
-                                    import pandas as pd
-                                    db_conn_2 = sqlite3.connect("data/stock_daily_cache.db")
-                                    df = pd.read_sql_query("SELECT * FROM StockDailyData WHERE symbol = ? ORDER BY date ASC", db_conn_2, params=(sym,))
-                                    db_conn_2.close()
-                                    if len(df) >= 60:
-                                        df['date'] = pd.to_datetime(df['date'])
-                                        df.set_index('date', inplace=True)
-                                        df.sort_index(inplace=True)
-                                        df['sma_5'] = df['close'].rolling(window=5).mean()
-                                        delta = df['close'].diff()
-                                        gain = delta.clip(lower=0)
-                                        loss = -delta.clip(upper=0)
-                                        avg_gain = gain.rolling(window=4).mean()
-                                        avg_loss = loss.rolling(window=4).mean()
-                                        rs = avg_gain / (avg_loss + 1e-10)
-                                        df['rsi'] = 100 - (100 / (1 + rs))
-                                        last_bar = df.iloc[-1]
-                                        if last_bar['close'] > last_bar['sma_5'] or last_bar['rsi'] > 70:
-                                            exit_reason = "Dynamic Exit (SMA5 or RSI > 70)"
-                                            exit_price = close_price
                                 
                             if exit_reason:
                                 logger.info(f"Closing fractional {sym} for {chat_id}. Reason: {exit_reason} at {exit_price}")
                                 try:
                                     # Close full position cleanly via DELETE /v2/positions/{sym} (avoids fractional qty rounding errors)
+                                    close_order_res = None
                                     try:
-                                        await database.make_alpaca_request_async(user, "DELETE", f"/v2/positions/{sym}")
+                                        close_order_res = await database.make_alpaca_request_async(user, "DELETE", f"/v2/positions/{sym}")
                                     except Exception as del_err:
                                         err_str = str(del_err).lower()
                                         if "404" in err_str or "position does not exist" in err_str:
@@ -275,22 +290,43 @@ async def alpaca_fractional_monitor_engine(application):
                                                     "type": "market",
                                                     "time_in_force": "day"
                                                 }
-                                                await database.make_alpaca_request_async(user, "POST", "/v2/orders", json_data=order_payload)
+                                                close_order_res = await database.make_alpaca_request_async(user, "POST", "/v2/orders", json_data=order_payload)
+
+                                    # Resolve actual fill price & qty from Alpaca order response (fallback to live position / snapshot)
+                                    actual_exit_price = exit_price
+                                    live_pos = live_positions.get(sym, {})
+                                    actual_entry_price = float(live_pos.get('avg_entry_price') or trade['entry_price'] or 0)
+                                    actual_qty = float(live_pos.get('qty') or qty or 0)
+                                    if isinstance(close_order_res, dict):
+                                        fill_p = float(close_order_res.get('filled_avg_price') or 0)
+                                        fill_q = float(close_order_res.get('filled_qty') or 0)
+                                        if fill_p <= 0 and close_order_res.get('id'):
+                                            try:
+                                                await asyncio.sleep(0.6)
+                                                polled = await database.make_alpaca_request_async(user, "GET", f"/v2/orders/{close_order_res['id']}")
+                                                if isinstance(polled, dict):
+                                                    fill_p = float(polled.get('filled_avg_price') or 0)
+                                                    fill_q = float(polled.get('filled_qty') or fill_q or 0)
+                                            except Exception:
+                                                pass
+                                        if fill_p > 0:
+                                            actual_exit_price = fill_p
+                                        if fill_q > 0:
+                                            actual_qty = fill_q
+
+                                    pnl_raw = (actual_exit_price - actual_entry_price) * actual_qty if actual_entry_price > 0 else 0.0
+                                    pnl_pct = ((actual_exit_price - actual_entry_price) / actual_entry_price) * 100 if actual_entry_price > 0 else 0.0
                                     
-                                    # Notify
-                                    pnl_raw = (exit_price - trade['entry_price']) * qty
-                                    pnl_pct = ((exit_price - trade['entry_price']) / trade['entry_price']) * 100
-                                    
-                                    database.close_alpaca_trade(trade['id'], int(time.time() * 1000), exit_price, pnl_raw, pnl_pct)
+                                    database.close_alpaca_trade(trade['id'], int(time.time() * 1000), actual_exit_price, pnl_raw, pnl_pct)
 
                                     msg = (
-                                        f"🦙 *Alpaca Stock Strategy: Dynamic Exit Triggered* 🦙\n\n"
+                                        f"🦙 *Alpaca Stock Strategy: Exit Triggered* 🦙\n\n"
                                         f"Exited **{sym}** LONG position.\n"
                                         f"• Trigger: `{exit_reason}`\n"
-                                        f"• Qty: `{qty}` shares\n"
-                                        f"• Entry Price: `${trade['entry_price']:.2f}`\n"
-                                        f"• Approximate Exit Price: `${close_price:.2f}`\n"
-                                        f"• Estimated Trade PnL: *{pnl_pct:+.2f}%* (${pnl_raw:+.2f})\n"
+                                        f"• Qty: `{actual_qty}` shares\n"
+                                        f"• Entry Price: `${actual_entry_price:.2f}`\n"
+                                        f"• Exit Price: `${actual_exit_price:.2f}`\n"
+                                        f"• Trade PnL: *{pnl_pct:+.2f}%* (${pnl_raw:+.2f})\n"
                                     )
                                     tg_chat_id = user.get('telegram_chat_id') if is_web_fallback else chat_id
                                     if tg_chat_id:

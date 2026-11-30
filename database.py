@@ -884,7 +884,8 @@ def init_db():
             "close_price": "REAL",
             "pnl_raw": "REAL",
             "pnl_pct": "REAL",
-            "web_user_id": "INTEGER"
+            "web_user_id": "INTEGER",
+            "strategy": "TEXT"
         }
         for col_name, col_def in alpaca_cols.items():
             if col_name not in existing_alpaca_cols:
@@ -2904,13 +2905,13 @@ def get_theoretical_trade(trade_id):
 
 # --- Alpaca Active Trades Helpers ---
 
-def add_alpaca_active_trade(chat_id, symbol, qty, entry_price, tp_price, sl_price, open_time, web_user_id=None):
+def add_alpaca_active_trade(chat_id, symbol, qty, entry_price, tp_price, sl_price, open_time, web_user_id=None, strategy=None):
     with db_session() as conn:
         c = conn.cursor()
         c.execute('''
-            INSERT INTO AlpacaActiveTrades (telegram_chat_id, symbol, qty, entry_price, tp_price, sl_price, open_time, status, web_user_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?)
-        ''', (chat_id, symbol, float(qty), float(entry_price), float(tp_price), float(sl_price), open_time, web_user_id))
+            INSERT INTO AlpacaActiveTrades (telegram_chat_id, symbol, qty, entry_price, tp_price, sl_price, open_time, status, web_user_id, strategy)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
+        ''', (chat_id, symbol, float(qty), float(entry_price), float(tp_price), float(sl_price), open_time, web_user_id, strategy))
 
 def get_open_alpaca_trades():
     with db_session() as conn:
