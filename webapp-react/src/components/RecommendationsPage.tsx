@@ -990,19 +990,22 @@ const RecommendationsPage: React.FC = () => {
 
                       <div className="flex items-start gap-2 shrink-0">
                         <div className="text-right">
-                          <div className={`text-2xl font-black leading-none tracking-tight ${isProfit ? 'text-emerald-400' : 'text-rose-400'}`}>
-                            {pnl > 0 ? '+' : ''}{pnl.toFixed(2)}%
-                          </div>
-                          <div className="flex items-center justify-end gap-1.5 mt-1.5">
-                            <span className={`text-[11px] font-extrabold ${sortBy === 'target_pnl' ? 'text-cyan-300' : 'text-cyan-400/80'}`}>
-                              TP {targetPct > 0 ? '+' : ''}{targetPct.toFixed(1)}%
+                          <div className="flex items-baseline justify-end gap-1.5 leading-none">
+                            <span className={`text-xl sm:text-2xl font-black tracking-tight ${isProfit ? 'text-emerald-400' : 'text-rose-400'}`}>
+                              {pnl > 0 ? '+' : ''}{pnl.toFixed(2)}%
                             </span>
-                            {rrRatio !== null && (
+                            <span className="text-[11px] font-bold text-gray-500 uppercase">of</span>
+                            <span className={`text-base sm:text-lg font-black tracking-tight ${sortBy === 'target_pnl' ? 'text-cyan-300' : 'text-cyan-400/90'}`}>
+                              {targetPct > 0 ? '+' : ''}{targetPct.toFixed(1)}%
+                            </span>
+                          </div>
+                          {rrRatio !== null && (
+                            <div className="flex items-center justify-end mt-1.5">
                               <span className="text-[10px] font-black text-purple-300 bg-purple-500/15 border border-purple-500/25 px-1.5 py-0.5 rounded">
                                 {rrRatio.toFixed(1)}:1 R:R
                               </span>
-                            )}
-                          </div>
+                            </div>
+                          )}
                         </div>
                         {user?.is_admin && (
                           <button
