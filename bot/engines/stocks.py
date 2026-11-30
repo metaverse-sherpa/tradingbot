@@ -108,8 +108,53 @@ async def alpaca_fractional_monitor_engine(application):
                                 pass
                     if not user or not user.get('alpaca_api_key'):
                         continue
-                        
-                    symbols = list(dict.fromkeys(t['symbol'] for t in user_trades))
+
+                    # Verify actual live Alpaca positions first so we never sell/short a stale DB row
+                    try:
+                        live_pos_list = await database.make_alpaca_request_async(user, "GET", "/v2/positions")
+                        if not isinstance(live_pos_list, list):
+                            logger.warning(f"Unexpected /v2/positions response for user {chat_id}; skipping cycle.")
+                            continue
+                        live_positions = {
+                            p['symbol']: p for p in live_pos_list
+                            if p.get('symbol') and float(p.get('qty', 0) or 0) > 0
+                        }
+                    except Exception as pos_err:
+                        logger.warning(f"Failed to fetch /v2/positions for user {chat_id}: {pos_err}; skipping cycle.")
+                        continue
+
+                    # Reconcile any stale open DB trades that are no longer held on Alpaca (without placing orders)
+                    held_user_trades = []
+                    for t in user_trades:
+                        sym = t['symbol']
+                        if sym not in live_positions:
+                            try:
+                                entry_p = float(t.get('entry_price') or 0)
+                                qty_db = float(t.get('qty') or 0)
+                                close_p = entry_p
+                                orders = await database.make_alpaca_request_async(
+                                    user, "GET", f"/v2/orders?status=closed&symbols={sym}&limit=5"
+                                )
+                                if isinstance(orders, list):
+                                    sell_orders = [
+                                        o for o in orders
+                                        if o.get('side') == 'sell' and float(o.get('filled_avg_price') or 0) > 0
+                                    ]
+                                    if sell_orders:
+                                        close_p = float(sell_orders[0]['filled_avg_price'])
+                                pnl_raw = (close_p - entry_p) * qty_db if entry_p > 0 else 0.0
+                                pnl_pct = ((close_p - entry_p) / entry_p) * 100 if entry_p > 0 else 0.0
+                                database.close_alpaca_trade(t['id'], int(time.time() * 1000), close_p, pnl_raw, pnl_pct)
+                                logger.info(f"Reconciled stale AlpacaActiveTrades row {t['id']} ({sym}) for {chat_id} — not held in Alpaca (no sell order sent).")
+                            except Exception as rec_err:
+                                logger.error(f"Failed to reconcile stale trade {t.get('id')} ({sym}) for {chat_id}: {rec_err}")
+                        else:
+                            held_user_trades.append(t)
+
+                    if not held_user_trades:
+                        continue
+
+                    symbols = list(dict.fromkeys(t['symbol'] for t in held_user_trades))
                     sym_str = ",".join(symbols)
                     
                     # Always specify feed=iex so standard Alpaca accounts don't get HTTP 403 SIP errors
@@ -125,7 +170,7 @@ async def alpaca_fractional_monitor_engine(application):
                             continue
                         data = await resp.json()
                         
-                        for trade in user_trades:
+                        for trade in held_user_trades:
                             sym = trade['symbol']
                             if sym not in data:
                                 continue
@@ -213,15 +258,24 @@ async def alpaca_fractional_monitor_engine(application):
                                     try:
                                         await database.make_alpaca_request_async(user, "DELETE", f"/v2/positions/{sym}")
                                     except Exception as del_err:
-                                        logger.warning(f"DELETE /v2/positions/{sym} failed ({del_err}), falling back to market sell order...")
-                                        order_payload = {
-                                            "symbol": sym,
-                                            "qty": str(qty),
-                                            "side": "sell",
-                                            "type": "market",
-                                            "time_in_force": "day"
-                                        }
-                                        await database.make_alpaca_request_async(user, "POST", "/v2/orders", json_data=order_payload)
+                                        err_str = str(del_err).lower()
+                                        if "404" in err_str or "position does not exist" in err_str:
+                                            logger.warning(f"Position {sym} already closed on Alpaca ({del_err}); skipping fallback sell order.")
+                                        else:
+                                            live_qty = float(live_positions.get(sym, {}).get('qty', 0) or 0)
+                                            sell_qty = min(qty, live_qty) if qty > 0 else live_qty
+                                            if sell_qty <= 0:
+                                                logger.warning(f"No held qty remaining for {sym}; skipping fallback sell order.")
+                                            else:
+                                                logger.warning(f"DELETE /v2/positions/{sym} failed ({del_err}), falling back to market sell order for {sell_qty} shares...")
+                                                order_payload = {
+                                                    "symbol": sym,
+                                                    "qty": str(sell_qty),
+                                                    "side": "sell",
+                                                    "type": "market",
+                                                    "time_in_force": "day"
+                                                }
+                                                await database.make_alpaca_request_async(user, "POST", "/v2/orders", json_data=order_payload)
                                     
                                     # Notify
                                     pnl_raw = (exit_price - trade['entry_price']) * qty
