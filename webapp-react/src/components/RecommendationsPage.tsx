@@ -916,10 +916,11 @@ const RecommendationsPage: React.FC = () => {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {activeRecs.map((rec) => {
-              const pnl = ((rec.current_price - rec.entry_price) / rec.entry_price) * 100;
+              const pnl = rec.entry_price ? ((rec.current_price - rec.entry_price) / rec.entry_price) * 100 : 0;
               const isProfit = pnl >= 0;
-              const targetPct = ((rec.target_price - rec.entry_price) / rec.entry_price) * 100;
-              const stopPct = ((rec.stop_loss - rec.entry_price) / rec.entry_price) * 100;
+              const targetPct = rec.entry_price ? ((rec.target_price - rec.entry_price) / rec.entry_price) * 100 : 0;
+              const stopPct = rec.entry_price ? ((rec.stop_loss - rec.entry_price) / rec.entry_price) * 100 : 0;
+              const rrRatio = stopPct < 0 && targetPct > 0 ? targetPct / Math.abs(stopPct) : null;
 
               const isNearTarget = targetPct > 0 && pnl >= targetPct - 3;
               const isNearStop = stopPct < 0 && pnl <= stopPct + 3;
@@ -931,55 +932,82 @@ const RecommendationsPage: React.FC = () => {
                 cardClass = "bg-[#181a24]/90 border border-rose-500/50 hover:border-rose-400 shadow-[0_0_20px_rgba(244,63,94,0.25)] transition-all rounded-3xl p-5 relative overflow-hidden flex flex-col justify-between";
               }
 
+              const metricChips = String(rec.metrics_summary || '')
+                .split('|')
+                .map((s) => s.trim())
+                .filter((s) => s.length > 0 && !s.toLowerCase().startsWith('price:'));
+
               return (
                 <div key={rec.id} className={cardClass}>
                   <div>
-                    {/* Top Row */}
-                    <div className="flex items-start justify-between gap-2 mb-3">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <a
-                          href={getYahooFinanceLink(rec.symbol, rec.category)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-lg font-black text-cyan-400 hover:underline uppercase tracking-wide"
-                        >
-                          {rec.symbol}
-                        </a>
-                        <span className="text-[10px] font-bold bg-white/5 border border-white/10 text-gray-400 uppercase tracking-widest px-2 py-0.5 rounded-md">
-                          {rec.category}
-                        </span>
-                        {heldSymbols.has(String(rec.symbol || '').toUpperCase()) ? (
-                          <span className="text-[10px] font-bold bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 uppercase tracking-wider px-2 py-0.5 rounded-md">
-                            Already Held
+                    {/* Top Header: Ticker + Badges (Left) | Hero PnL + Target + R:R (Right) */}
+                    <div className="flex items-start justify-between gap-3 mb-4">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <a
+                            href={getYahooFinanceLink(rec.symbol, rec.category)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xl font-black text-cyan-400 hover:underline uppercase tracking-wide"
+                          >
+                            {rec.symbol}
+                          </a>
+                          {heldSymbols.has(String(rec.symbol || '').toUpperCase()) ? (
+                            <span className="text-[10px] font-bold bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 uppercase tracking-wider px-2 py-0.5 rounded-md">
+                              Already Held
+                            </span>
+                          ) : (
+                            <>
+                              {heldSymbols.size > 0 && (
+                                <span className="text-[10px] font-bold bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 uppercase tracking-wider px-2 py-0.5 rounded-md">
+                                  New Exposure
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleTrackInPortfolio(rec)}
+                                disabled={trackingRecId === rec.id}
+                                className="text-[10px] font-black bg-white/5 hover:bg-emerald-500/20 border border-white/10 hover:border-emerald-500/40 text-gray-200 hover:text-emerald-300 uppercase tracking-wider px-2 py-0.5 rounded-md transition-colors disabled:opacity-50"
+                                title={`Track ${rec.symbol} in your Portfolio`}
+                              >
+                                {trackingRecId === rec.id ? 'Adding...' : '+ Track'}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] font-medium text-gray-400">
+                          <span className="flex items-center gap-1">
+                            <Clock size={11} />
+                            {getDurationString(rec.created_at)}
                           </span>
-                        ) : (
-                          <>
-                            {heldSymbols.size > 0 && (
-                              <span className="text-[10px] font-bold bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 uppercase tracking-wider px-2 py-0.5 rounded-md">
-                                New Exposure
+                          {rec.estimated_timeframe && (
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 bg-white/5 border border-white/10 px-1.5 py-0.5 rounded">
+                              {rec.estimated_timeframe}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-start gap-2 shrink-0">
+                        <div className="text-right">
+                          <div className={`text-2xl font-black leading-none tracking-tight ${isProfit ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            {pnl > 0 ? '+' : ''}{pnl.toFixed(2)}%
+                          </div>
+                          <div className="flex items-center justify-end gap-1.5 mt-1.5">
+                            <span className={`text-[11px] font-extrabold ${sortBy === 'target_pnl' ? 'text-cyan-300' : 'text-cyan-400/80'}`}>
+                              TP {targetPct > 0 ? '+' : ''}{targetPct.toFixed(1)}%
+                            </span>
+                            {rrRatio !== null && (
+                              <span className="text-[10px] font-black text-purple-300 bg-purple-500/15 border border-purple-500/25 px-1.5 py-0.5 rounded">
+                                {rrRatio.toFixed(1)}:1 R:R
                               </span>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => handleTrackInPortfolio(rec)}
-                              disabled={trackingRecId === rec.id}
-                              className="text-[10px] font-black bg-white/5 hover:bg-emerald-500/20 border border-white/10 hover:border-emerald-500/40 text-gray-200 hover:text-emerald-300 uppercase tracking-wider px-2 py-0.5 rounded-md transition-colors disabled:opacity-50"
-                              title={`Track ${rec.symbol} in your Portfolio`}
-                            >
-                              {trackingRecId === rec.id ? 'Adding...' : '+ Track'}
-                            </button>
-                          </>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 text-[11px] font-semibold text-gray-400">
-                        <span className="flex items-center gap-1">
-                          <Clock size={12} />
-                          {getDurationString(rec.created_at)}
-                        </span>
+                          </div>
+                        </div>
                         {user?.is_admin && (
                           <button
                             onClick={() => handleDeleteRecommendation(rec.id)}
-                            className="p-1 text-gray-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-md transition-colors ml-1"
+                            className="p-1 text-gray-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-md transition-colors"
                             title="Delete recommendation (Admin)"
                           >
                             <Trash2 size={13} />
@@ -988,130 +1016,100 @@ const RecommendationsPage: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Prices Grid */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#0c0d12]/50 p-3 rounded-2xl border border-white/5 mb-4">
-                      <div>
-                        <p className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">Entry Price</p>
-                        <p className="text-xs font-black text-white mt-0.5">${formatPrice(rec.entry_price)}</p>
-                      </div>
-                      <div>
-                        <p className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">Current Price</p>
-                        <p className="text-xs font-black text-white mt-0.5">${formatPrice(rec.current_price)} <span className="text-[10px] font-semibold text-gray-400">({formatPercent(pnl)})</span></p>
-                      </div>
-                      <div>
-                        <p className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">Target Price</p>
-                        <p className="text-xs font-black text-emerald-400 mt-0.5">${formatPrice(rec.target_price)}</p>
-                      </div>
-                      <div>
-                        <p className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">Stop Loss</p>
-                        <p className="text-xs font-black text-rose-400 mt-0.5">${formatPrice(rec.stop_loss)} <span className="text-[10px] font-semibold text-rose-500/70">({formatPercent(stopPct)})</span></p>
-                      </div>
-                    </div>
+                    {/* Unified Trade Levels + Progress Track */}
+                    {(() => {
+                      const sl = Number(rec.stop_loss || 0);
+                      const tp = Number(rec.target_price || 0);
+                      const entry = Number(rec.entry_price || 0);
+                      const curr = Number(rec.current_price || entry);
+                      const hasBar = tp > sl && sl > 0;
+                      const span = hasBar ? tp - sl : 1;
+                      const entryPos = hasBar ? Math.max(0, Math.min(100, ((entry - sl) / span) * 100)) : 50;
+                      const currPos = hasBar ? Math.max(0, Math.min(100, ((curr - sl) / span) * 100)) : 50;
+                      const inProfit = curr >= entry;
 
-                    {/* AI Thesis & Entry Metrics */}
-                    {(rec.rationale || rec.metrics_summary || rec.estimated_timeframe) && (
-                      <div className="bg-purple-500/5 border border-purple-500/15 rounded-2xl p-3.5 mb-4 space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[10px] font-black uppercase tracking-wider text-purple-300 flex items-center gap-1.5">
-                            <Lightbulb size={12} className="text-amber-400" /> AI Thesis
-                          </span>
-                          {rec.estimated_timeframe && (
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 bg-white/5 border border-white/10 px-2 py-0.5 rounded-md">
-                              Horizon: {rec.estimated_timeframe}
-                            </span>
+                      return (
+                        <div className="bg-[#0c0d12]/60 border border-white/5 rounded-2xl p-3.5 mb-3.5">
+                          <div className="grid grid-cols-3 gap-2 items-end mb-2.5">
+                            <div>
+                              <p className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">Stop Loss</p>
+                              <p className="text-xs sm:text-sm font-black text-rose-400 mt-0.5">
+                                ${formatPrice(sl)}
+                                <span className="text-[10px] font-semibold text-rose-400/75 ml-1">({stopPct.toFixed(1)}%)</span>
+                              </p>
+                            </div>
+                            <div className="text-center">
+                              <p className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">Entry → Now</p>
+                              <p className="text-xs sm:text-sm font-black text-white mt-0.5">
+                                <span className="text-gray-400 font-semibold">${formatPrice(entry)}</span>
+                                <span className="text-gray-600 mx-1">→</span>
+                                <span className={inProfit ? 'text-emerald-400' : 'text-rose-400'}>${formatPrice(curr)}</span>
+                              </p>
+                            </div>
+                            <div className="text-right">
+                              <p className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">Take Profit</p>
+                              <p className="text-xs sm:text-sm font-black text-emerald-400 mt-0.5">
+                                ${formatPrice(tp)}
+                                <span className="text-[10px] font-semibold text-emerald-400/75 ml-1">(+{targetPct.toFixed(1)}%)</span>
+                              </p>
+                            </div>
+                          </div>
+
+                          {hasBar && (
+                            <div className="relative h-2 w-full bg-white/10 rounded-full overflow-visible">
+                              <div
+                                className={`absolute top-0 h-full rounded-full transition-all duration-500 ${inProfit ? 'bg-emerald-400/80' : 'bg-rose-500/80'}`}
+                                style={{
+                                  left: `${Math.min(entryPos, currPos)}%`,
+                                  width: `${Math.max(1.5, Math.abs(currPos - entryPos))}%`,
+                                }}
+                              />
+                              <div
+                                className="absolute top-1/2 -translate-y-1/2 w-0.5 h-3.5 bg-white/75 rounded-full"
+                                style={{ left: `${entryPos}%` }}
+                                title={`Entry: $${formatPrice(entry)}`}
+                              />
+                              <div
+                                className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full border-2 border-[#0c0d12] shadow ${inProfit ? 'bg-emerald-400' : 'bg-rose-400'}`}
+                                style={{ left: `${currPos}%` }}
+                                title={`Current: $${formatPrice(curr)}`}
+                              />
+                            </div>
                           )}
+                        </div>
+                      );
+                    })()}
+
+                    {/* Compact AI Thesis & Metric Chips */}
+                    {(rec.rationale || metricChips.length > 0) && (
+                      <div className="bg-purple-500/5 border border-purple-500/15 rounded-2xl p-3.5 mb-3.5 space-y-2">
+                        <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-purple-300">
+                          <Lightbulb size={12} className="text-amber-400" /> AI Thesis
                         </div>
                         {rec.rationale && (
                           <p className="text-xs text-gray-300 leading-relaxed">
                             {rec.rationale}
                           </p>
                         )}
-                        {rec.metrics_summary && (
-                          <p className="text-[11px] text-gray-400 font-mono pt-1 border-t border-white/5">
-                            {rec.metrics_summary}
-                          </p>
+                        {metricChips.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {metricChips.map((chip, idx) => (
+                              <span
+                                key={idx}
+                                className="text-[10px] font-semibold text-gray-300 bg-white/5 border border-white/10 px-2 py-0.5 rounded-md"
+                              >
+                                {chip}
+                              </span>
+                            ))}
+                          </div>
                         )}
                       </div>
                     )}
-
-                    {/* Visual Status vs Stop-Loss & Target Progress Bar */}
-                    {rec.target_price > rec.stop_loss && rec.stop_loss > 0 && (() => {
-                      const sl = Number(rec.stop_loss);
-                      const tp = Number(rec.target_price);
-                      const entry = Number(rec.entry_price);
-                      const curr = Number(rec.current_price || entry);
-                      const span = tp - sl;
-                      const entryPos = Math.max(0, Math.min(100, ((entry - sl) / span) * 100));
-                      const currPos = Math.max(0, Math.min(100, ((curr - sl) / span) * 100));
-                      const inProfit = curr >= entry;
-                      return (
-                        <div className="mb-4 px-1">
-                          <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider mb-1.5">
-                            <span className="text-rose-400">SL ${formatPrice(sl)}</span>
-                            <span className={inProfit ? 'text-emerald-400' : 'text-rose-400'}>
-                              Now ${formatPrice(curr)}
-                            </span>
-                            <span className="text-emerald-400">TP ${formatPrice(tp)}</span>
-                          </div>
-                          <div className="relative h-2 w-full bg-white/10 rounded-full overflow-visible">
-                            {/* Fill from Entry to Current */}
-                            <div
-                              className={`absolute top-0 h-full rounded-full transition-all duration-500 ${inProfit ? 'bg-emerald-400/80' : 'bg-rose-500/80'}`}
-                              style={{
-                                left: `${Math.min(entryPos, currPos)}%`,
-                                width: `${Math.max(1.5, Math.abs(currPos - entryPos))}%`,
-                              }}
-                            />
-                            {/* Entry Marker */}
-                            <div
-                              className="absolute top-1/2 -translate-y-1/2 w-0.5 h-3.5 bg-white/70 rounded-full"
-                              style={{ left: `${entryPos}%` }}
-                              title={`Entry: $${formatPrice(entry)}`}
-                            />
-                            {/* Current Price Dot */}
-                            <div
-                              className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full border-2 border-[#0c0d12] shadow ${inProfit ? 'bg-emerald-400' : 'bg-rose-400'}`}
-                              style={{ left: `${currPos}%` }}
-                              title={`Current: $${formatPrice(curr)}`}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })()}
-
-                    {/* PnL Indicator */}
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs text-gray-400 font-bold uppercase tracking-wider">Performance</span>
-                        <span className={`text-sm font-black px-2.5 py-1 rounded-lg border ${
-                          sortBy === 'actual_pnl' 
-                            ? (isProfit ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40 shadow-sm shadow-emerald-500/10' : 'bg-rose-500/20 text-rose-400 border-rose-500/40 shadow-sm shadow-rose-500/10')
-                            : (isProfit ? 'bg-emerald-500/5 text-emerald-500/70 border-emerald-500/10' : 'bg-rose-500/5 text-rose-500/70 border-rose-500/10')
-                        }`}>
-                          {pnl > 0 ? '+' : ''}{pnl.toFixed(2)}%
-                        </span>
-                        <span className="text-xs text-gray-500 font-bold uppercase tracking-wider mx-1">of</span>
-                        <span className={`text-sm font-black px-2.5 py-1 rounded-lg border ${
-                          sortBy === 'target_pnl' 
-                            ? 'bg-cyan-500/20 text-cyan-400 border-cyan-500/40 shadow-sm shadow-cyan-500/10'
-                            : 'bg-cyan-500/5 text-cyan-500/70 border-cyan-500/10'
-                        }`}>
-                          {targetPct > 0 ? '+' : ''}{targetPct.toFixed(2)}%
-                        </span>
-                      </div>
-                      <button
-                        onClick={() => toggleChart(rec.id)}
-                        className="text-gray-400 hover:text-cyan-400 transition-colors p-2 hover:bg-white/5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-bold uppercase tracking-wider border border-white/5 sm:border-0 bg-white/5 sm:bg-transparent w-full sm:w-auto"
-                      >
-                        {expandedCharts[rec.id] ? 'Hide Chart' : 'Show Chart'}
-                        <ChevronDown size={14} className={`transform transition-transform duration-200 ${expandedCharts[rec.id] ? 'rotate-180' : ''}`} />
-                      </button>
-                    </div>
                   </div>
 
                   {/* Embedded interactive candlestick chart showing Entry / TP / SL status */}
                   {expandedCharts[rec.id] && (
-                    <div className="mt-2 mb-4 animate-in fade-in slide-in-from-top-2 duration-200">
+                    <div className="mb-3.5 animate-in fade-in slide-in-from-top-2 duration-200">
                       <TradeSetupChart
                         symbol={rec.symbol}
                         entry={Number(rec.entry_price || 0)}
@@ -1124,100 +1122,109 @@ const RecommendationsPage: React.FC = () => {
                     </div>
                   )}
 
-                  {/* Create Live Trade / Close Trade / Pending Order Button */}
-                  {(() => {
-                    const recSignalId = `rec_${rec.id}`;
-                    const pendingOrder = pendingTrades[recSignalId];
-                    const sigBase = normalizeBaseSymbol(rec.symbol);
-                    const activePos = openTrades.find((t: any) => {
-                      const posBase = normalizeBaseSymbol(t.symbol);
-                      return sigBase && posBase && sigBase === posBase;
-                    });
+                  {/* Footer Row: Primary Trade Action + Inline Chart Toggle */}
+                  <div className="flex items-center gap-2 pt-1">
+                    <div className="flex-1 min-w-0">
+                      {(() => {
+                        const recSignalId = `rec_${rec.id}`;
+                        const pendingOrder = pendingTrades[recSignalId];
+                        const sigBase = normalizeBaseSymbol(rec.symbol);
+                        const activePos = openTrades.find((t: any) => {
+                          const posBase = normalizeBaseSymbol(t.symbol);
+                          return sigBase && posBase && sigBase === posBase;
+                        });
 
-                    if (activePos) {
-                      const posId = String(activePos.id || activePos.trade_id || rec.id);
-                      return (
-                        <button
-                          onClick={(e) => handleCloseLiveTrade(rec, activePos, e)}
-                          disabled={closingTradeId === posId}
-                          className="mt-4 w-full py-2.5 px-4 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-400 font-bold rounded-xl flex items-center justify-center gap-2 transition-all shadow-[0_0_15px_rgba(244,63,94,0.2)] disabled:opacity-50 text-xs uppercase tracking-wider"
-                        >
-                          {closingTradeId === posId ? (
-                            <>
-                              <RefreshCw size={16} className="animate-spin" /> Closing Position...
-                            </>
-                          ) : (
-                            <>
-                              🚨 Close at Market Price
-                            </>
-                          )}
-                        </button>
-                      );
-                    } else if (pendingOrder) {
-                      return (
-                        <div className="mt-4 flex items-center gap-2">
-                          <button
-                            disabled
-                            className="flex-1 py-2.5 px-3 bg-amber-500/10 border border-amber-500/30 text-amber-400 font-bold rounded-xl text-xs flex items-center justify-center gap-1.5"
-                          >
-                            <Clock size={14} className="animate-spin text-amber-400 shrink-0" />
-                            <span className="truncate">
-                              {pendingOrder.action_type === 'auto_execute'
-                                ? '⚡ Pending Auto-Exec at Market Open'
-                                : '📧 Pending Email Reminder at Market Open'}
-                            </span>
-                          </button>
-                          <button
-                            onClick={(e) => handleCancelPendingTrade(recSignalId, e)}
-                            disabled={cancellingSignalId === recSignalId}
-                            className="py-2.5 px-4 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-400 font-bold rounded-xl transition-all text-xs flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50"
-                            title="Cancel pending order"
-                          >
-                            {cancellingSignalId === recSignalId ? (
-                              <RefreshCw size={14} className="animate-spin" />
-                            ) : (
-                              'Cancel'
-                            )}
-                          </button>
-                        </div>
-                      );
-                    } else {
-                      const isStock = rec.category?.toLowerCase() === 'stock';
-                      const hasKeys = isStock ? Boolean(user?.has_alpaca_keys) : Boolean(user?.has_exchange_keys);
+                        if (activePos) {
+                          const posId = String(activePos.id || activePos.trade_id || rec.id);
+                          return (
+                            <button
+                              onClick={(e) => handleCloseLiveTrade(rec, activePos, e)}
+                              disabled={closingTradeId === posId}
+                              className="w-full py-2.5 px-4 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-400 font-bold rounded-xl flex items-center justify-center gap-2 transition-all shadow-[0_0_15px_rgba(244,63,94,0.2)] disabled:opacity-50 text-xs uppercase tracking-wider"
+                            >
+                              {closingTradeId === posId ? (
+                                <>
+                                  <RefreshCw size={16} className="animate-spin" /> Closing...
+                                </>
+                              ) : (
+                                <>🚨 Close at Market Price</>
+                              )}
+                            </button>
+                          );
+                        } else if (pendingOrder) {
+                          return (
+                            <div className="flex items-center gap-2">
+                              <button
+                                disabled
+                                className="flex-1 py-2.5 px-3 bg-amber-500/10 border border-amber-500/30 text-amber-400 font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 min-w-0"
+                              >
+                                <Clock size={14} className="animate-spin text-amber-400 shrink-0" />
+                                <span className="truncate">
+                                  {pendingOrder.action_type === 'auto_execute'
+                                    ? '⚡ Pending Auto-Exec'
+                                    : '📧 Pending Reminder'}
+                                </span>
+                              </button>
+                              <button
+                                onClick={(e) => handleCancelPendingTrade(recSignalId, e)}
+                                disabled={cancellingSignalId === recSignalId}
+                                className="py-2.5 px-3 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/40 text-rose-400 font-bold rounded-xl transition-all text-xs flex items-center justify-center shrink-0 disabled:opacity-50"
+                                title="Cancel pending order"
+                              >
+                                {cancellingSignalId === recSignalId ? <RefreshCw size={14} className="animate-spin" /> : 'Cancel'}
+                              </button>
+                            </div>
+                          );
+                        } else {
+                          const isStock = rec.category?.toLowerCase() === 'stock';
+                          const hasKeys = isStock ? Boolean(user?.has_alpaca_keys) : Boolean(user?.has_exchange_keys);
 
-                      if (!hasKeys) {
-                        return (
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              navigate('/settings');
-                            }}
-                            className="mt-4 w-full py-2.5 px-4 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-400 font-bold rounded-xl flex items-center justify-center gap-2 transition-all shadow-[0_0_15px_rgba(245,158,11,0.2)] text-xs uppercase tracking-wider"
-                          >
-                            ⚠️ Setup Exchange to Trade
-                          </button>
-                        );
-                      }
+                          if (!hasKeys) {
+                            return (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  navigate('/settings');
+                                }}
+                                className="w-full py-2.5 px-4 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-400 font-bold rounded-xl flex items-center justify-center gap-2 transition-all shadow-[0_0_15px_rgba(245,158,11,0.2)] text-xs uppercase tracking-wider"
+                              >
+                                ⚠️ Setup Exchange
+                              </button>
+                            );
+                          }
 
-                      return (
-                        <button
-                          onClick={(e) => handleOpenLiveTrade(rec, e)}
-                          disabled={executingSignalId === recSignalId}
-                          className="mt-4 w-full py-2.5 px-4 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-400 font-bold rounded-xl flex items-center justify-center gap-2 transition-all shadow-[0_0_15px_rgba(34,211,238,0.2)] disabled:opacity-50 text-xs uppercase tracking-wider"
-                        >
-                          {executingSignalId === recSignalId ? (
-                            <>
-                              <RefreshCw size={16} className="animate-spin" /> Opening Live Trade...
-                            </>
-                          ) : (
-                            <>
-                              ▶️ Open Live Trade
-                            </>
-                          )}
-                        </button>
-                      );
-                    }
-                  })()}
+                          return (
+                            <button
+                              onClick={(e) => handleOpenLiveTrade(rec, e)}
+                              disabled={executingSignalId === recSignalId}
+                              className="w-full py-2.5 px-4 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 text-cyan-400 font-bold rounded-xl flex items-center justify-center gap-2 transition-all shadow-[0_0_15px_rgba(34,211,238,0.2)] disabled:opacity-50 text-xs uppercase tracking-wider"
+                            >
+                              {executingSignalId === recSignalId ? (
+                                <>
+                                  <RefreshCw size={16} className="animate-spin" /> Opening...
+                                </>
+                              ) : (
+                                <>▶️ Open Live Trade</>
+                              )}
+                            </button>
+                          );
+                        }
+                      })()}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleChart(rec.id)}
+                      className={`py-2.5 px-3.5 rounded-xl border text-xs font-bold uppercase tracking-wider transition-colors flex items-center gap-1 shrink-0 ${
+                        expandedCharts[rec.id]
+                          ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300'
+                          : 'bg-white/5 hover:bg-white/10 border-white/10 text-gray-300 hover:text-white'
+                      }`}
+                    >
+                      Chart
+                      <ChevronDown size={14} className={`transform transition-transform duration-200 ${expandedCharts[rec.id] ? 'rotate-180' : ''}`} />
+                    </button>
+                  </div>
                 </div>
               );
             })}
