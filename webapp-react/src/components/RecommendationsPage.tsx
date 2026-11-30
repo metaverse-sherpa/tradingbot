@@ -753,22 +753,7 @@ const RecommendationsPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 sm:gap-4 relative z-20 w-full lg:w-auto mt-6 lg:mt-0">
-          {/* Strategy Indicator Badge / Readonly Dropdowns */}
-          <div className="flex flex-row items-center justify-between sm:justify-start gap-3 bg-white/5 sm:bg-transparent px-4 py-2 sm:p-0 rounded-xl">
-            <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider whitespace-nowrap">Risk Profile</span>
-            <span className="px-3 py-1.5 bg-[#1e2230] border border-cyan-500/30 text-cyan-400 text-xs font-semibold rounded-xl tracking-wide">
-              {currentRiskProfile}
-            </span>
-          </div>
-
-          <div className="flex flex-row items-center justify-between sm:justify-start gap-3 bg-white/5 sm:bg-transparent px-4 py-2 sm:p-0 rounded-xl">
-            <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider whitespace-nowrap">Goal</span>
-            <span className="px-3 py-1.5 bg-[#1e2230] border border-cyan-500/30 text-cyan-400 text-xs font-semibold rounded-xl tracking-wide">
-              {currentInvestmentGoal}
-            </span>
-          </div>
-
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 sm:gap-4 relative z-20 w-full lg:w-auto mt-2 lg:mt-0">
           {/* Sort By Dropdown */}
           <div className="flex flex-row items-center justify-between sm:justify-start gap-3 sm:gap-4 bg-white/5 sm:bg-transparent px-3 sm:px-4 py-2 sm:p-0 rounded-xl">
             <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider whitespace-nowrap">Sort By</span>
