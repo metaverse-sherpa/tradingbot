@@ -694,7 +694,7 @@ const RecommendationsPage: React.FC = () => {
       )}
 
       {/* Header and Filter Bar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-[#141620]/40 p-4 sm:p-6 rounded-3xl border border-white/5 backdrop-blur-sm">
+      <div className="relative z-30 flex flex-col lg:flex-row lg:items-center justify-between gap-4 bg-[#141620]/40 p-4 sm:p-6 rounded-3xl border border-white/5 backdrop-blur-sm">
         <div>
           <h1 className="text-xl md:text-3xl font-black text-[#f3f4f6] flex items-center gap-3 tracking-wide uppercase">
             <span className="bg-cyan-500/10 p-2.5 rounded-xl border border-cyan-500/20 text-cyan-400">
