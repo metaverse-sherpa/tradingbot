@@ -2443,6 +2443,7 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
 
             # Record validated recommendations to AIRecommendations table (up to slots_needed to reach 10 active)
             inserted_count = 0
+            inserted_summary = []
             with db_session() as conn:
                 c = conn.cursor()
 
@@ -2475,6 +2476,15 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
                         ''', (sym, rec_name, cat, risk_profile, investment_goal, entry_price, entry_price, target_price, stop_loss, expected_growth_pct, estimated_timeframe, rationale, metrics_summary, now_ts))
                         inserted_count += 1
+                        inserted_summary.append({
+                            "symbol": sym,
+                            "name": rec_name,
+                            "entry_price": round(float(entry_price), 2),
+                            "target_price": round(float(target_price), 2),
+                            "stop_loss": round(float(stop_loss), 2),
+                            "expected_growth_pct": round(float(expected_growth_pct or 0), 1),
+                            "rationale": rationale
+                        })
                 conn.commit()
 
             # Build markdown for the Detailed Implementation Plan
@@ -2505,6 +2515,7 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
             return {
                 "recommendations": recommendations,
                 "closed_recommendations": closed_summary,
+                "inserted_recommendations": inserted_summary,
                 "inserted_count": inserted_count,
                 "status_code": 200
             }

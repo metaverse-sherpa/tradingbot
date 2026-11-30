@@ -568,13 +568,21 @@ async def daily_recommendations_generator_engine(application):
                             is_admin=True
                         )
                         closed_recs = result.get("closed_recommendations") or []
+                        inserted_recs = result.get("inserted_recommendations") or []
                         inserted = result.get("inserted_count", 0)
                         if closed_recs or inserted:
                             lines = [f"🤖 *Daily AI Picks Update ({risk} / {goal})*"]
                             for cl in closed_recs:
                                 sign = "+" if cl["pnl_pct"] >= 0 else ""
                                 lines.append(f"• Closed *{cl['symbol']}* @ ${cl['exit_price']} ({sign}{cl['pnl_pct']}%) — {cl['reason']}")
-                            if inserted:
+                            if inserted_recs:
+                                for rec in inserted_recs:
+                                    reason_part = f" — {rec['rationale']}" if rec.get("rationale") else ""
+                                    lines.append(
+                                        f"• Added *{rec['symbol']}* @ ${rec['entry_price']:.2f} "
+                                        f"(TP ${rec['target_price']:.2f} / +{rec['expected_growth_pct']}% | SL ${rec['stop_loss']:.2f}){reason_part}"
+                                    )
+                            elif inserted:
                                 lines.append(f"• Added *{inserted}* new US equity pick{'s' if inserted != 1 else ''} (target roster: 10).")
                             summary_lines.append("\n".join(lines))
                     except Exception as e:
