@@ -40,8 +40,16 @@ const Dashboard: React.FC = () => {
 
   const [loading, setLoading] = useState(!cachedDash?.stockData);
   const [signalsLoading, setSignalsLoading] = useState(!cachedDash);
-  const [stockData, setStockData] = useState(
-    cachedDash?.stockData || { bal: 0, open: 0, wins: 0, losses: 0, pnl: 0, pnl_pct: 0, chart: [] as {value: number, x: string}[] }
+  const [stockData, setStockData] = useState<{
+    bal: number;
+    open: number;
+    wins: number;
+    losses: number;
+    pnl: number;
+    pnl_pct: number;
+    chart: { value: number; x: string }[];
+  }>(
+    cachedDash?.stockData || { bal: 0, open: 0, wins: 0, losses: 0, pnl: 0, pnl_pct: 0, chart: [] }
   );
   const [stockSignalCount, setStockSignalCount] = useState<number>(cachedDash?.stockSignalCount ?? 0);
   const [activeSignals, setActiveSignals] = useState<any[]>(cachedDash?.activeSignals || []);
@@ -276,7 +284,7 @@ const Dashboard: React.FC = () => {
         : data.chart.length > 0 && data.chart[0].value > 0
           ? data.chart[0].value
           : 1;
-    const chartData = data.chart.map((pt) => ({
+    const chartData = data.chart.map((pt: { value: number; x: string }) => ({
       ...pt,
       pnlPct: Number((((pt.value - baseEquity) / baseEquity) * 100).toFixed(2)),
     }));
