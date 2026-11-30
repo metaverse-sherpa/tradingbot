@@ -2677,11 +2677,180 @@ def get_trade_chart():
         print(f"Error generating chart endpoint: {e}", flush=True)
         return f"Error: {str(e)}", 500
 
+def _execute_manual_stock_trade_sync(user, tg_user, chat_id, trade_id):
+    """
+    Lightweight, synchronous Alpaca stock execution path for /api/user/manual-trade.
+    Avoids importing bot.handlers.trading (which pulls in ccxt, telegram, matplotlib, etc.
+    and causes OOM/swap thrashing + 504 timeouts on e2-micro Gunicorn workers).
+    """
+    t = database.get_theoretical_trade(trade_id)
+    if not t:
+        return False, "❌ Signal not found or expired."
+
+    sym = str(t.get("symbol") or "").upper().strip()
+    side = str(t.get("side") or "LONG").upper()
+    tp_price = float(t.get("tp_price") or 0.0)
+    sl_price = float(t.get("sl_price") or 0.0)
+    if not sym:
+        return False, "❌ Invalid signal symbol."
+
+    merged = {}
+    if user:
+        merged.update(user)
+    if tg_user:
+        for k, v in tg_user.items():
+            if v is not None and v != "":
+                merged[k] = v
+
+    api_key = merged.get("alpaca_api_key")
+    api_secret = merged.get("alpaca_api_secret")
+    if not api_key or not api_secret:
+        return False, "❌ Alpaca API keys are missing. Please connect your Alpaca account in Settings."
+
+    # 1. Check market open via Alpaca /v2/clock
+    try:
+        clock = database.make_alpaca_request(merged, "GET", "/v2/clock")
+        if isinstance(clock, dict) and not clock.get("is_open", False):
+            return False, "❌ Stock market is currently closed. Live stock trades can only be opened during market hours."
+    except Exception as clock_err:
+        print(f"Alpaca /v2/clock check warning in manual_trade: {clock_err}")
+
+    # 2. Fetch live stock price (always specify feed=iex + strict timeout)
+    current_price = 0.0
+    try:
+        headers = {
+            "APCA-API-KEY-ID": api_key,
+            "APCA-API-SECRET-KEY": api_secret,
+        }
+        snap_resp = requests.get(
+            f"https://data.alpaca.markets/v2/stocks/snapshots?symbols={sym}&feed=iex",
+            headers=headers,
+            timeout=8,
+        )
+        if snap_resp.status_code == 200:
+            snap = snap_resp.json().get(sym) or {}
+            current_price = float(
+                (snap.get("latestTrade") or {}).get("p")
+                or (snap.get("dailyBar") or {}).get("c")
+                or 0.0
+            )
+    except Exception as price_err:
+        print(f"Alpaca snapshot price error for {sym}: {price_err}")
+
+    if current_price <= 0:
+        current_price = float(t.get("current_price") or t.get("entry_price") or 0.0)
+    if current_price <= 0:
+        return False, "❌ Failed to fetch the current market price. Cannot execute trade."
+
+    # 3. Validate SL / TP bounds
+    is_long = side in ("BUY", "LONG", "L")
+    exec_side = "buy" if is_long else "sell"
+    if is_long:
+        if (sl_price > 0 and current_price <= sl_price) or (tp_price > 0 and current_price >= tp_price):
+            return False, "⚠️ Price has already crossed the Stop Loss or Take Profit. Trade cancelled."
+        sl_dist = (current_price - sl_price) if sl_price > 0 else (current_price * 0.07)
+    else:
+        if (sl_price > 0 and current_price >= sl_price) or (tp_price > 0 and current_price <= tp_price):
+            return False, "⚠️ Price has already crossed the Stop Loss or Take Profit. Trade cancelled."
+        sl_dist = (sl_price - current_price) if sl_price > 0 else (current_price * 0.07)
+
+    if sl_dist <= 0:
+        return False, "❌ Stop Loss distance calculation error. Cancelling trade."
+
+    # 4. Check account health, PDT guardrails, and buying power
+    try:
+        account = database.make_alpaca_request(merged, "GET", "/v2/account")
+        is_healthy, health_reason = database.check_alpaca_account_health(account)
+        if not is_healthy:
+            return False, f"⚠️ {health_reason}"
+        equity = float(account.get("equity") or account.get("portfolio_value") or 0.0)
+        buying_power = float(account.get("buying_power") or account.get("cash") or equity)
+    except Exception as acc_err:
+        return False, f"❌ Failed to query Alpaca account: {acc_err}"
+
+    user_risk = float(merged.get("stock_risk_pct") or 2.0) / 100.0
+    risk_amt = equity * user_risk
+    qty_risk = risk_amt / sl_dist if sl_dist > 0 else 0.0
+    qty_margin = (buying_power * 0.98) / current_price if current_price > 0 else 0.0
+    qty = round(min(qty_risk, qty_margin), 4)
+
+    min_notional = 1.05
+    if qty * current_price < 1.0:
+        if buying_power * 0.98 >= min_notional:
+            qty = round(min_notional / current_price, 4)
+        else:
+            return False, f"⚠️ Available buying power (${buying_power:.2f}) is too small to meet Alpaca's $1.00 minimum order requirement."
+
+    if qty <= 0:
+        return False, f"⚠️ Your allocated risk (${risk_amt:.2f}) or buying power (${buying_power:.2f}) is too small to open {sym}."
+
+    # 5. Prevent duplicate pending open orders
+    try:
+        open_orders = database.make_alpaca_request(merged, "GET", "/v2/orders", params={"status": "open", "symbols": sym})
+        if isinstance(open_orders, list) and len(open_orders) > 0:
+            return False, f"⚠️ You already have an open pending Alpaca order for {sym}."
+    except Exception:
+        pass
+
+    # 6. Submit market order with idempotent client_order_id and resolve actual fill price
+    client_oid = f"man_{sym}_{int(time.time())}_{chat_id}"[:48]
+    order_payload = {
+        "symbol": sym,
+        "qty": str(qty),
+        "side": exec_side,
+        "type": "market",
+        "time_in_force": "day",
+        "client_order_id": client_oid,
+    }
+    try:
+        order_res = database.make_alpaca_request(merged, "POST", "/v2/orders", json_data=order_payload)
+        actual_entry = current_price
+        actual_qty = qty
+        if isinstance(order_res, dict):
+            fill_p = float(order_res.get("filled_avg_price") or 0)
+            fill_q = float(order_res.get("filled_qty") or 0)
+            if fill_p <= 0 and order_res.get("id"):
+                try:
+                    time.sleep(0.6)
+                    polled = database.make_alpaca_request(merged, "GET", f"/v2/orders/{order_res['id']}")
+                    if isinstance(polled, dict):
+                        fill_p = float(polled.get("filled_avg_price") or 0)
+                        fill_q = float(polled.get("filled_qty") or fill_q or 0)
+                except Exception:
+                    pass
+            if fill_p > 0:
+                actual_entry = fill_p
+            if fill_q > 0:
+                actual_qty = fill_q
+
+        trade_strategy = t.get("strategy") or ("AI Recommendation" if str(trade_id).startswith("rec_") else "Sherpa Velocity Pullback")
+        open_ts = int(time.time() * 1000)
+        database.add_alpaca_active_trade(
+            chat_id=chat_id,
+            symbol=sym,
+            qty=actual_qty,
+            entry_price=actual_entry,
+            tp_price=tp_price,
+            sl_price=sl_price,
+            open_time=open_ts,
+            web_user_id=user.get("id"),
+            strategy=trade_strategy,
+        )
+        database.update_position_status(chat_id, True, web_user_id=user.get("id"))
+        msg = (
+            f"✅ Live Alpaca trade executed for {sym}: {actual_qty} shares @ ${actual_entry:.2f} "
+            f"(TP ${tp_price:.2f} | SL ${sl_price:.2f})."
+        )
+        return True, msg
+    except Exception as exec_err:
+        return False, f"❌ Alpaca order failed for {sym}: {exec_err}"
+
+
 @trades_bp.route('/api/user/manual-trade', methods=['POST'])
 @require_auth
 def manual_trade():
     user = g.user
-    data = request.json
+    data = request.json or {}
     trade_id = data.get("signal_id")
     
     now = int(time.time())
@@ -2710,14 +2879,8 @@ def manual_trade():
     if not chat_id:
         chat_id = user["id"] + 1000000000
         
-    allow_liquidation_risk = bool(data.get("allow_liquidation_risk", False))
-    
-    from bot.handlers.trading import execute_manual_trade
-    
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
     try:
-        success, msg = loop.run_until_complete(execute_manual_trade(chat_id, trade_id, allow_liquidation_risk=allow_liquidation_risk))
+        success, msg = _execute_manual_stock_trade_sync(user, tg_user, chat_id, trade_id)
         if success:
             try:
                 from web_api.cache import RESPONSE_CACHE
@@ -2731,8 +2894,6 @@ def manual_trade():
         import traceback
         traceback.print_exc()
         return jsonify({"success": False, "error": str(e)}), 500
-    finally:
-        loop.close()
 
 
 @trades_bp.route('/api/user/queue-trade', methods=['POST'])

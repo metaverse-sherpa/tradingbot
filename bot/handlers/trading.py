@@ -1588,7 +1588,7 @@ async def execute_manual_trade(chat_id: int, trade_id: str, allow_liquidation_ri
     
     if is_stock_trade:
         import aiohttp
-        url = f"https://data.alpaca.markets/v2/stocks/bars/latest?symbols={sym}"
+        url = f"https://data.alpaca.markets/v2/stocks/bars/latest?symbols={sym}&feed=iex"
         headers = {
             "APCA-API-KEY-ID": user.get('alpaca_api_key', ''),
             "APCA-API-SECRET-KEY": user.get('alpaca_api_secret', '')
@@ -1597,7 +1597,7 @@ async def execute_manual_trade(chat_id: int, trade_id: str, allow_liquidation_ri
             return False, "❌ Alpaca API keys are missing. Please setup your stock account first."
             
         async with aiohttp.ClientSession() as session:
-            async with session.get(url, headers=headers) as resp:
+            async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)) as resp:
                 if resp.status == 200:
                     data = await resp.json()
                     bars = data.get("bars", {})
