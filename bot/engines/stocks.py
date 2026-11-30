@@ -1,3 +1,5 @@
+import os
+import json
 import time
 import asyncio
 from datetime import datetime, timedelta
@@ -5,7 +7,46 @@ from zoneinfo import ZoneInfo
 import aiohttp
 
 import database
+import utils_gcp
 from bot.config import logger
+
+# Cached Alpaca /v2/clock state (respects US market holidays & early-close half-days)
+_ALPACA_CLOCK_CACHE = {"is_open": None, "fetched_at": 0.0}
+_ALPACA_CLOCK_TTL_SEC = 300.0
+
+async def is_us_market_open_alpaca():
+    """
+    Returns True if US equities market is currently open using Alpaca's /v2/clock
+    (cached for 5 minutes; respects holidays and early-close days).
+    Falls back to US/Eastern weekday 9:30 AM - 4:00 PM if Alpaca clock is unreachable.
+    """
+    now_mono = time.monotonic()
+    if _ALPACA_CLOCK_CACHE["is_open"] is not None and (now_mono - _ALPACA_CLOCK_CACHE["fetched_at"]) < _ALPACA_CLOCK_TTL_SEC:
+        return bool(_ALPACA_CLOCK_CACHE["is_open"])
+
+    try:
+        api_key = utils_gcp.get_secret("ALPACA_API_KEY") or os.getenv("ALPACA_API_KEY")
+        api_secret = utils_gcp.get_secret("ALPACA_API_SECRET") or os.getenv("ALPACA_API_SECRET")
+        if api_key and api_secret:
+            base_url = "https://paper-api.alpaca.markets" if str(api_key).startswith("PK") else "https://api.alpaca.markets"
+            headers = {
+                "APCA-API-KEY-ID": api_key,
+                "APCA-API-SECRET-KEY": api_secret,
+            }
+            async with aiohttp.ClientSession() as session:
+                async with session.get(f"{base_url}/v2/clock", headers=headers, timeout=aiohttp.ClientTimeout(total=8)) as resp:
+                    if resp.status == 200:
+                        clock = await resp.json()
+                        is_open = bool(clock.get("is_open", False))
+                        _ALPACA_CLOCK_CACHE["is_open"] = is_open
+                        _ALPACA_CLOCK_CACHE["fetched_at"] = now_mono
+                        return is_open
+    except Exception as clock_err:
+        logger.warning(f"Alpaca /v2/clock check failed ({clock_err}); falling back to ET weekday schedule.")
+
+    tz_et = ZoneInfo('US/Eastern')
+    now_et = datetime.now(tz_et)
+    return now_et.weekday() < 5 and ((now_et.hour == 9 and now_et.minute >= 30) or (10 <= now_et.hour < 16))
 
 async def alpaca_equities_engine(application):
     """
@@ -74,10 +115,10 @@ async def alpaca_fractional_monitor_engine(application):
             # Sleep 5 minutes between checks
             await asyncio.sleep(300)
 
-            # Only attempt live stock TP/SL exits during US market hours (Mon-Fri 9:30 AM - 4:00 PM ET)
+            # Only attempt live stock TP/SL exits when US market is actually open (via Alpaca /v2/clock)
             tz_et = ZoneInfo('US/Eastern')
             now_et = datetime.now(tz_et)
-            if now_et.weekday() >= 5 or not ((now_et.hour == 9 and now_et.minute >= 30) or (10 <= now_et.hour < 16)):
+            if not await is_us_market_open_alpaca():
                 continue
 
             open_trades = database.get_open_alpaca_trades()
@@ -369,14 +410,12 @@ async def alpaca_hourly_sync_engine(application):
             logger.debug(f"Hourly Sync sleeping for {wait_time:.1f}s until {target.strftime('%Y-%m-%d %H:%M:%S %Z')}")
             await asyncio.sleep(wait_time)
             
-            now = datetime.now(tz)
-            # Only run during market hours (9:30 AM to 4:00 PM EST)
-            # Since it runs on the hour, active times are 10:00, 11:00, 12:00, 13:00, 14:00, 15:00, 16:00
-            if now.weekday() < 5 and (9 < now.hour <= 16):
+            # Check Alpaca /v2/clock (respects market holidays and early-close half-days)
+            if await is_us_market_open_alpaca():
                 logger.debug("🦙 Waking up! Running hourly portfolio sync...")
                 await live_bot_multi_alpaca.run_hourly_portfolio_sync()
             else:
-                logger.debug("Hourly Sync: Market is closed or outside active hours. Skipping.")
+                logger.debug("Hourly Sync: Market is closed (Alpaca clock). Skipping.")
                 
             await asyncio.sleep(60) # Prevent double firing
         except asyncio.CancelledError:
@@ -385,3 +424,154 @@ async def alpaca_hourly_sync_engine(application):
         except Exception as e:
             logger.error(f"Alpaca Hourly Sync error: {e}")
             await asyncio.sleep(60)
+
+
+async def _listen_user_alpaca_ws(application, user_info):
+    """
+    Maintains a lightweight Alpaca WebSocket (`trade_updates`) stream for a single user.
+    - On buy fills: updates open AlpacaActiveTrades row with exact filled_avg_price & filled_qty.
+    - On sell fills: immediately reconciles any open AlpacaActiveTrades row with exact fill price
+      and sends a real-time Telegram notification (if linked).
+    """
+    chat_id = user_info.get("telegram_chat_id")
+    web_user_id = user_info.get("web_user_id")
+    api_key = user_info.get("alpaca_api_key")
+    api_secret = user_info.get("alpaca_api_secret")
+    endpoint = user_info.get("alpaca_endpoint") or (
+        "https://paper-api.alpaca.markets" if str(api_key or "").startswith("PK") else "https://api.alpaca.markets"
+    )
+    ws_url = endpoint.replace("https://", "wss://").replace("http://", "ws://").rstrip("/") + "/stream"
+    user_label = str(chat_id or f"web_{web_user_id}")
+
+    backoff = 5
+    while True:
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.ws_connect(ws_url, heartbeat=30, timeout=15) as ws:
+                    await ws.send_json({"action": "auth", "key": api_key, "secret": api_secret})
+                    auth_msg = await ws.receive(timeout=10)
+                    auth_raw = auth_msg.data.decode("utf-8") if isinstance(auth_msg.data, (bytes, bytearray)) else auth_msg.data
+                    auth_data = json.loads(auth_raw) if isinstance(auth_raw, str) else {}
+                    if auth_data.get("stream") == "authorization" and auth_data.get("data", {}).get("status") != "authorized":
+                        logger.warning(f"Alpaca WS auth rejected for {user_label}: {auth_data}")
+                        await asyncio.sleep(300)
+                        continue
+
+                    await ws.send_json({"action": "listen", "data": {"streams": ["trade_updates"]}})
+                    backoff = 5
+                    logger.info(f"🔌 Alpaca trade_updates WebSocket connected for {user_label}")
+
+                    async for msg in ws:
+                        if msg.type in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
+                            raw = msg.data.decode("utf-8") if isinstance(msg.data, (bytes, bytearray)) else msg.data
+                            try:
+                                payload = json.loads(raw)
+                            except Exception:
+                                continue
+
+                            if payload.get("stream") != "trade_updates":
+                                continue
+
+                            data = payload.get("data") or {}
+                            event = str(data.get("event") or "").lower()
+                            if event != "fill":
+                                continue
+
+                            order = data.get("order") or {}
+                            sym = order.get("symbol")
+                            side = str(order.get("side") or "").lower()
+                            fill_price = float(order.get("filled_avg_price") or data.get("price") or 0)
+                            fill_qty = float(order.get("filled_qty") or data.get("qty") or 0)
+                            if not sym or fill_price <= 0:
+                                continue
+
+                            open_trades = database.get_open_alpaca_trades_by_user(chat_id, web_user_id=web_user_id)
+                            matching = [t for t in open_trades if t.get("symbol") == sym]
+                            if not matching:
+                                continue
+
+                            if side == "buy":
+                                for tr in matching:
+                                    database.update_alpaca_trade_fill(tr["id"], fill_price, fill_qty if fill_qty > 0 else None)
+                                logger.info(f"⚡ WS buy fill synced for {user_label} {sym}: {fill_qty} @ ${fill_price:.2f}")
+                            elif side == "sell":
+                                for tr in matching:
+                                    entry_p = float(tr.get("entry_price") or 0)
+                                    qty_val = fill_qty if fill_qty > 0 else float(tr.get("qty") or 0)
+                                    pnl_raw = (fill_price - entry_p) * qty_val if entry_p > 0 else 0.0
+                                    pnl_pct = ((fill_price - entry_p) / entry_p) * 100 if entry_p > 0 else 0.0
+                                    database.close_alpaca_trade(tr["id"], int(time.time() * 1000), fill_price, pnl_raw, pnl_pct)
+                                    logger.info(f"⚡ WS sell fill closed {user_label} {sym} @ ${fill_price:.2f} ({pnl_pct:+.2f}%)")
+                                    if chat_id:
+                                        try:
+                                            note = (
+                                                f"⚡ *Alpaca Fill Executed* ⚡\n\n"
+                                                f"Closed **{sym}** LONG position.\n"
+                                                f"• Qty: `{qty_val}` shares\n"
+                                                f"• Entry Price: `${entry_p:.2f}`\n"
+                                                f"• Fill Price: `${fill_price:.2f}`\n"
+                                                f"• Realized PnL: *{pnl_pct:+.2f}%* (${pnl_raw:+.2f})"
+                                            )
+                                            await application.bot.send_message(chat_id=chat_id, text=note, parse_mode="Markdown")
+                                        except Exception as tg_err:
+                                            logger.warning(f"WS fill Telegram notify failed for {chat_id}: {tg_err}")
+                        elif msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.ERROR):
+                            break
+        except asyncio.CancelledError:
+            logger.debug(f"🔌 Alpaca WS listener cancelled for {user_label}")
+            raise
+        except Exception as ws_err:
+            logger.warning(f"Alpaca WS error for {user_label}: {ws_err} (reconnecting in {backoff}s)")
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, 60)
+
+
+async def alpaca_trade_updates_ws_engine(application):
+    """
+    Supervises per-user Alpaca `trade_updates` WebSocket listeners for real-time fill sync
+    and instant external-closure detection. Refreshes active users every 5 minutes.
+    """
+    logger.debug("🔌 Starting Alpaca Real-Time Trade Updates WebSocket Engine...")
+    active_tasks = {}  # user_key -> (cred_fingerprint, asyncio.Task)
+
+    try:
+        while True:
+            try:
+                stock_users = database.get_all_active_stock_users() or []
+                current_keys = set()
+
+                for u in stock_users:
+                    api_key = u.get("alpaca_api_key")
+                    api_secret = u.get("alpaca_api_secret")
+                    if not api_key or not api_secret:
+                        continue
+                    ukey = f"tg:{u['telegram_chat_id']}" if u.get("telegram_chat_id") else f"web:{u.get('web_user_id')}"
+                    fingerprint = (api_key, api_secret, u.get("alpaca_endpoint"))
+                    current_keys.add(ukey)
+
+                    existing = active_tasks.get(ukey)
+                    if existing:
+                        old_fp, old_task = existing
+                        if old_fp == fingerprint and not old_task.done():
+                            continue
+                        old_task.cancel()
+
+                    task = asyncio.create_task(_listen_user_alpaca_ws(application, u))
+                    active_tasks[ukey] = (fingerprint, task)
+
+                # Cancel listeners for users who disabled/unlinked Alpaca
+                for stale_key in list(active_tasks.keys()):
+                    if stale_key not in current_keys:
+                        _, old_task = active_tasks.pop(stale_key)
+                        old_task.cancel()
+            except Exception as sup_err:
+                logger.error(f"Alpaca WS supervisor error: {sup_err}")
+
+            await asyncio.sleep(300)
+    except asyncio.CancelledError:
+        logger.debug("🔌 Shutting down Alpaca WebSocket listeners...")
+        for _, task in active_tasks.values():
+            task.cancel()
+        if active_tasks:
+            await asyncio.gather(*(t for _, t in active_tasks.values()), return_exceptions=True)
+        raise
