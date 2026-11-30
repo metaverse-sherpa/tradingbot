@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { Lightbulb, Clock, RefreshCw, ChevronDown, Lock, Trash2, AlertTriangle } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import api from '../lib/api';
@@ -10,32 +11,65 @@ import { formatPrice } from '../utils/formatters';
 
 const SmallCustomSelect = ({ value, onChange, options }: { value: string, onChange: (v: string) => void, options: {value: string, label: string}[] }) => {
   const [open, setOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; width: number }>({ top: 0, left: 0, width: 0 });
   const ref = useRef<HTMLDivElement>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const updatePosition = useCallback(() => {
+    if (!btnRef.current) return;
+    const rect = btnRef.current.getBoundingClientRect();
+    setMenuPos({
+      top: rect.bottom + 4,
+      left: rect.left,
+      width: rect.width,
+    });
+  }, []);
 
   useEffect(() => {
+    if (!open) return;
+    updatePosition();
     const handleClickOutside = (event: MouseEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (
+        ref.current && !ref.current.contains(target) &&
+        (!menuRef.current || !menuRef.current.contains(target))
+      ) {
         setOpen(false);
       }
     };
+    window.addEventListener("scroll", updatePosition, true);
+    window.addEventListener("resize", updatePosition);
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
+    return () => {
+      window.removeEventListener("scroll", updatePosition, true);
+      window.removeEventListener("resize", updatePosition);
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, [open, updatePosition]);
 
   const currentLabel = options.find(o => o.value === value)?.label || value;
 
   return (
     <div className="relative inline-block" ref={ref}>
       <button 
+        ref={btnRef}
         type="button"
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          if (!open) updatePosition();
+          setOpen(!open);
+        }}
         className="w-full sm:w-56 lg:w-64 bg-[#1f2028] border border-white/10 text-white text-xs md:text-sm font-bold uppercase tracking-wider rounded-xl px-4 py-2.5 flex justify-between items-center outline-none hover:border-white/20 transition-colors"
       >
         <span className="truncate pr-2">{currentLabel}</span>
         <ChevronDown size={14} className={`text-gray-400 flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
-      {open && (
-        <div className="absolute z-[100] w-full mt-1 bg-[#1f2028] border border-white/10 rounded-xl shadow-xl overflow-y-auto max-h-48 left-0">
+      {open && createPortal(
+        <div
+          ref={menuRef}
+          style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, width: menuPos.width }}
+          className="z-[9999] bg-[#1f2028] border border-white/10 rounded-xl shadow-2xl overflow-y-auto max-h-48"
+        >
           {options.map((opt) => (
             <button
               key={opt.value}
@@ -46,7 +80,8 @@ const SmallCustomSelect = ({ value, onChange, options }: { value: string, onChan
               {opt.label}
             </button>
           ))}
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
