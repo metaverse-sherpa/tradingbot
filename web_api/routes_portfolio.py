@@ -11,7 +11,6 @@ _HTTP_SESSION.mount("https://", _HTTP_ADAPTER)
 _HTTP_SESSION.mount("http://", _HTTP_ADAPTER)
 _PRICE_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=4)
 import yfinance as yf
-import ccxt
 from flask import Blueprint, request, jsonify, g
 from datetime import datetime
 import collections
