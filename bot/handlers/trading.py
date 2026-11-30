@@ -1669,6 +1669,9 @@ async def execute_manual_trade(chat_id: int, trade_id: str, allow_liquidation_ri
         # Alpaca Logic
         try:
             account = await database.make_alpaca_request_async(user, "GET", "/v2/account")
+            is_healthy, health_reason = database.check_alpaca_account_health(account)
+            if not is_healthy:
+                return False, f"⚠️ {health_reason}"
             equity = float(account.get("equity", 0) or account.get("portfolio_value", 0))
             buying_power = float(account.get("buying_power") or account.get("cash") or equity)
         except Exception:

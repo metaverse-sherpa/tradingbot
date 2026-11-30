@@ -815,6 +815,13 @@ async def run_real_trader_execution(today_opens):
             if candidate_real_trades:
                 try:
                     account = await database.make_alpaca_request_async(user, "GET", "/v2/account")
+                    is_healthy, health_reason = database.check_alpaca_account_health(account)
+                    if not is_healthy:
+                        logger.warning(f"Skipping buys for {chat_id or f'web_{web_user_id}'}: {health_reason}")
+                        if chat_id:
+                            await send_telegram_message(chat_id, f"⚠️ *Alpaca Trade Skipped*\n{health_reason}")
+                        continue
+
                     equity = float(account.get("equity", 0) or account.get("portfolio_value", 0))
                     buying_power = float(account.get("buying_power") or account.get("cash") or equity)
 

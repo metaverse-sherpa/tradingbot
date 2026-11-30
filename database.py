@@ -2913,6 +2913,55 @@ def add_alpaca_active_trade(chat_id, symbol, qty, entry_price, tp_price, sl_pric
             VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
         ''', (chat_id, symbol, float(qty), float(entry_price), float(tp_price), float(sl_price), open_time, web_user_id, strategy))
 
+def update_alpaca_trade_fill(trade_id, entry_price, qty=None):
+    with db_session() as conn:
+        c = conn.cursor()
+        if qty is not None and float(qty) > 0:
+            c.execute(
+                "UPDATE AlpacaActiveTrades SET entry_price = ?, qty = ? WHERE id = ? AND status = 'open'",
+                (float(entry_price), float(qty), trade_id),
+            )
+        else:
+            c.execute(
+                "UPDATE AlpacaActiveTrades SET entry_price = ? WHERE id = ? AND status = 'open'",
+                (float(entry_price), trade_id),
+            )
+
+def check_alpaca_account_health(account):
+    """
+    Validates Alpaca /v2/account health and FINRA Pattern Day Trader (PDT) guardrails.
+    Returns (is_ok: bool, reason: str | None).
+    """
+    if not isinstance(account, dict):
+        return False, "Unable to read Alpaca account status."
+
+    status = str(account.get("status") or "").upper()
+    if status and status != "ACTIVE":
+        return False, f"Alpaca account status is '{status}' (not ACTIVE)."
+
+    if account.get("trading_blocked") or account.get("account_blocked"):
+        return False, "Alpaca account is currently blocked from trading."
+
+    equity = float(account.get("equity") or account.get("portfolio_value") or 0.0)
+    multiplier = float(account.get("multiplier") or 1.0)
+    is_margin = multiplier > 1.0
+    is_pdt = bool(account.get("pattern_day_trader"))
+    daytrade_count = int(account.get("daytrade_count") or 0)
+
+    if is_margin and equity < 25000.0:
+        if is_pdt:
+            return False, (
+                f"Alpaca margin account (${equity:,.2f}) is flagged as a Pattern Day Trader (PDT) "
+                "below the $25,000 minimum equity threshold."
+            )
+        if daytrade_count >= 3:
+            return False, (
+                f"PDT protection: margin account (${equity:,.2f}) already has {daytrade_count} day trades "
+                "in the last 5 business days. Pausing new entries to avoid a 90-day PDT restriction."
+            )
+
+    return True, None
+
 def get_open_alpaca_trades():
     with db_session() as conn:
         c = conn.cursor()
