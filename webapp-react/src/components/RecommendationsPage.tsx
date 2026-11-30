@@ -940,26 +940,50 @@ const RecommendationsPage: React.FC = () => {
               return (
                 <div key={rec.id} className={cardClass}>
                   <div>
-                    {/* Top Header: Ticker + Badges (Left) | Hero PnL + Target + R:R (Right) */}
-                    <div className="flex items-start justify-between gap-3 mb-4">
-                      <div className="min-w-0">
+                    {/* Top Header: Row 1 = Ticker + Hero PnL | Row 2 = Badges + Meta + R:R */}
+                    <div className="space-y-2 mb-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <a
+                          href={getYahooFinanceLink(rec.symbol, rec.category)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xl font-black text-cyan-400 hover:underline uppercase tracking-wide shrink-0"
+                        >
+                          {rec.symbol}
+                        </a>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="flex items-baseline justify-end gap-1 leading-none">
+                            <span className={`text-lg sm:text-2xl font-black tracking-tight ${isProfit ? 'text-emerald-400' : 'text-rose-400'}`}>
+                              {pnl > 0 ? '+' : ''}{pnl.toFixed(2)}%
+                            </span>
+                            <span className="text-[10px] sm:text-[11px] font-bold text-gray-500 uppercase">of</span>
+                            <span className={`text-sm sm:text-lg font-black tracking-tight ${sortBy === 'target_pnl' ? 'text-cyan-300' : 'text-cyan-400/90'}`}>
+                              {targetPct > 0 ? '+' : ''}{targetPct.toFixed(1)}%
+                            </span>
+                          </div>
+                          {user?.is_admin && (
+                            <button
+                              onClick={() => handleDeleteRecommendation(rec.id)}
+                              className="p-1 text-gray-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-md transition-colors"
+                              title="Delete recommendation (Admin)"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <a
-                            href={getYahooFinanceLink(rec.symbol, rec.category)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-xl font-black text-cyan-400 hover:underline uppercase tracking-wide"
-                          >
-                            {rec.symbol}
-                          </a>
                           {heldSymbols.has(String(rec.symbol || '').toUpperCase()) ? (
-                            <span className="text-[10px] font-bold bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 uppercase tracking-wider px-2 py-0.5 rounded-md">
+                            <span className="text-[10px] font-bold bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 uppercase tracking-wider px-2 py-0.5 rounded-md whitespace-nowrap">
                               Already Held
                             </span>
                           ) : (
                             <>
                               {heldSymbols.size > 0 && (
-                                <span className="text-[10px] font-bold bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 uppercase tracking-wider px-2 py-0.5 rounded-md">
+                                <span className="text-[10px] font-bold bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 uppercase tracking-wider px-2 py-0.5 rounded-md whitespace-nowrap">
                                   New Exposure
                                 </span>
                               )}
@@ -967,59 +991,33 @@ const RecommendationsPage: React.FC = () => {
                                 type="button"
                                 onClick={() => handleTrackInPortfolio(rec)}
                                 disabled={trackingRecId === rec.id}
-                                className="text-[10px] font-black bg-white/5 hover:bg-emerald-500/20 border border-white/10 hover:border-emerald-500/40 text-gray-200 hover:text-emerald-300 uppercase tracking-wider px-2 py-0.5 rounded-md transition-colors disabled:opacity-50"
+                                className="text-[10px] font-black bg-white/5 hover:bg-emerald-500/20 border border-white/10 hover:border-emerald-500/40 text-gray-200 hover:text-emerald-300 uppercase tracking-wider px-2 py-0.5 rounded-md transition-colors disabled:opacity-50 whitespace-nowrap"
                                 title={`Track ${rec.symbol} in your Portfolio`}
                               >
                                 {trackingRecId === rec.id ? 'Adding...' : '+ Track'}
                               </button>
                             </>
                           )}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2 mt-1.5 text-[11px] font-medium text-gray-400">
-                          <span className="flex items-center gap-1">
+                          <span className="flex items-center gap-1 text-[11px] font-medium text-gray-400 whitespace-nowrap">
                             <Clock size={11} />
                             {getDurationString(rec.created_at)}
                           </span>
                           {rec.estimated_timeframe && (
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 bg-white/5 border border-white/10 px-1.5 py-0.5 rounded">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 bg-white/5 border border-white/10 px-1.5 py-0.5 rounded whitespace-nowrap">
                               {rec.estimated_timeframe}
                             </span>
                           )}
                         </div>
-                      </div>
 
-                      <div className="flex items-start gap-2 shrink-0">
-                        <div className="text-right">
-                          <div className="flex items-baseline justify-end gap-1.5 leading-none">
-                            <span className={`text-xl sm:text-2xl font-black tracking-tight ${isProfit ? 'text-emerald-400' : 'text-rose-400'}`}>
-                              {pnl > 0 ? '+' : ''}{pnl.toFixed(2)}%
-                            </span>
-                            <span className="text-[11px] font-bold text-gray-500 uppercase">of</span>
-                            <span className={`text-base sm:text-lg font-black tracking-tight ${sortBy === 'target_pnl' ? 'text-cyan-300' : 'text-cyan-400/90'}`}>
-                              {targetPct > 0 ? '+' : ''}{targetPct.toFixed(1)}%
-                            </span>
-                          </div>
-                          {rrRatio !== null && (
-                            <div className="flex items-center justify-end mt-1.5">
-                              <span className="text-[10px] font-black text-purple-300 bg-purple-500/15 border border-purple-500/25 px-1.5 py-0.5 rounded">
-                                {rrRatio.toFixed(1)}:1 R:R
-                              </span>
-                            </div>
-                          )}
-                        </div>
-                        {user?.is_admin && (
-                          <button
-                            onClick={() => handleDeleteRecommendation(rec.id)}
-                            className="p-1 text-gray-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-md transition-colors"
-                            title="Delete recommendation (Admin)"
-                          >
-                            <Trash2 size={13} />
-                          </button>
+                        {rrRatio !== null && (
+                          <span className="text-[10px] font-black text-purple-300 bg-purple-500/15 border border-purple-500/25 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">
+                            {rrRatio.toFixed(1)}:1 R:R
+                          </span>
                         )}
                       </div>
                     </div>
 
-                    {/* Unified Trade Levels + Progress Track */}
+                    {/* Unified Trade Levels + Progress Track (collision-free on mobile & desktop) */}
                     {(() => {
                       const sl = Number(rec.stop_loss || 0);
                       const tp = Number(rec.target_price || 0);
@@ -1033,25 +1031,28 @@ const RecommendationsPage: React.FC = () => {
 
                       return (
                         <div className="bg-[#0c0d12]/60 border border-white/5 rounded-2xl p-3.5 mb-3.5">
-                          <div className="grid grid-cols-3 gap-2 items-end mb-2.5">
+                          {/* Entry -> Now row */}
+                          <div className="flex items-center justify-between text-xs pb-2.5 mb-2.5 border-b border-white/5">
+                            <span className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">Entry → Now</span>
+                            <span className="font-black">
+                              <span className="text-gray-400 font-semibold">${formatPrice(entry)}</span>
+                              <span className="text-gray-600 mx-1.5">→</span>
+                              <span className={inProfit ? 'text-emerald-400' : 'text-rose-400'}>${formatPrice(curr)}</span>
+                            </span>
+                          </div>
+
+                          {/* SL (left) & TP (right) directly framing the progress track */}
+                          <div className="flex items-end justify-between gap-2 mb-2">
                             <div>
                               <p className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">Stop Loss</p>
-                              <p className="text-xs sm:text-sm font-black text-rose-400 mt-0.5">
+                              <p className="text-xs sm:text-sm font-black text-rose-400 mt-0.5 whitespace-nowrap">
                                 ${formatPrice(sl)}
                                 <span className="text-[10px] font-semibold text-rose-400/75 ml-1">({stopPct.toFixed(1)}%)</span>
                               </p>
                             </div>
-                            <div className="text-center">
-                              <p className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">Entry → Now</p>
-                              <p className="text-xs sm:text-sm font-black text-white mt-0.5">
-                                <span className="text-gray-400 font-semibold">${formatPrice(entry)}</span>
-                                <span className="text-gray-600 mx-1">→</span>
-                                <span className={inProfit ? 'text-emerald-400' : 'text-rose-400'}>${formatPrice(curr)}</span>
-                              </p>
-                            </div>
                             <div className="text-right">
                               <p className="text-[10px] text-gray-500 font-bold uppercase tracking-wider">Take Profit</p>
-                              <p className="text-xs sm:text-sm font-black text-emerald-400 mt-0.5">
+                              <p className="text-xs sm:text-sm font-black text-emerald-400 mt-0.5 whitespace-nowrap">
                                 ${formatPrice(tp)}
                                 <span className="text-[10px] font-semibold text-emerald-400/75 ml-1">(+{targetPct.toFixed(1)}%)</span>
                               </p>
@@ -1143,14 +1144,18 @@ const RecommendationsPage: React.FC = () => {
                             <button
                               onClick={(e) => handleCloseLiveTrade(rec, activePos, e)}
                               disabled={closingTradeId === posId}
-                              className="w-full py-2.5 px-4 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-400 font-bold rounded-xl flex items-center justify-center gap-2 transition-all shadow-[0_0_15px_rgba(244,63,94,0.2)] disabled:opacity-50 text-xs uppercase tracking-wider"
+                              className="w-full py-2.5 px-3 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-400 font-bold rounded-xl flex items-center justify-center gap-1.5 transition-all shadow-[0_0_15px_rgba(244,63,94,0.2)] disabled:opacity-50 text-xs uppercase tracking-wider whitespace-nowrap"
                             >
                               {closingTradeId === posId ? (
                                 <>
-                                  <RefreshCw size={16} className="animate-spin" /> Closing...
+                                  <RefreshCw size={15} className="animate-spin" /> Closing...
                                 </>
                               ) : (
-                                <>🚨 Close at Market Price</>
+                                <>
+                                  <span>🚨</span>
+                                  <span className="sm:hidden">Close Position</span>
+                                  <span className="hidden sm:inline">Close at Market Price</span>
+                                </>
                               )}
                             </button>
                           );
