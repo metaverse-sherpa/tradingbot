@@ -1693,24 +1693,56 @@ async def execute_manual_trade(chat_id: int, trade_id: str, allow_liquidation_ri
         if qty <= 0:
             return False, f"⚠️ Your allocated risk (${risk_amt:.2f}) or available buying power (${buying_power:.2f}) is too small to open a position for {sym}."
             
+        # Prevent duplicate pending open orders on Alpaca
+        try:
+            open_orders = await database.make_alpaca_request_async(user, "GET", f"/v2/orders?status=open&symbols={sym}")
+            if isinstance(open_orders, list) and len(open_orders) > 0:
+                return False, f"⚠️ You already have an open pending Alpaca order for {sym}."
+        except Exception:
+            pass
+
+        client_oid = f"man_{sym}_{int(time.time())}_{chat_id}"[:48]
         order_payload = {
             "symbol": sym,
             "qty": str(qty),
             "side": exec_side,
             "type": "market",
-            "time_in_force": "day"
+            "time_in_force": "day",
+            "client_order_id": client_oid
         }
         try:
-            await database.make_alpaca_request_async(user, "POST", "/v2/orders", json_data=order_payload)
+            order_res = await database.make_alpaca_request_async(user, "POST", "/v2/orders", json_data=order_payload)
+            actual_entry = current_price
+            actual_qty = qty
+            if isinstance(order_res, dict):
+                fill_p = float(order_res.get("filled_avg_price") or 0)
+                fill_q = float(order_res.get("filled_qty") or 0)
+                if fill_p <= 0 and order_res.get("id"):
+                    try:
+                        await asyncio.sleep(0.6)
+                        polled = await database.make_alpaca_request_async(user, "GET", f"/v2/orders/{order_res['id']}")
+                        if isinstance(polled, dict):
+                            fill_p = float(polled.get("filled_avg_price") or 0)
+                            fill_q = float(polled.get("filled_qty") or fill_q or 0)
+                    except Exception:
+                        pass
+                if fill_p > 0:
+                    actual_entry = fill_p
+                if fill_q > 0:
+                    actual_qty = fill_q
+
+            trade_strategy = t.get("strategy") or ("AI Recommendation" if str(signal_id).startswith("rec_") else "Sherpa Velocity Pullback")
             open_ts = int(time.time() * 1000)
             database.add_alpaca_active_trade(
                 chat_id=chat_id,
                 symbol=sym,
-                qty=qty,
-                entry_price=current_price,
+                qty=actual_qty,
+                entry_price=actual_entry,
                 tp_price=tp_price,
                 sl_price=sl_price,
-                open_time=open_ts
+                open_time=open_ts,
+                web_user_id=user.get('id'),
+                strategy=trade_strategy
             )
             database.update_position_status(chat_id, True, web_user_id=user.get('id'))
             try:
@@ -1721,9 +1753,9 @@ async def execute_manual_trade(chat_id: int, trade_id: str, allow_liquidation_ri
                 pass
             msg = (
                 "✅ *MANUAL TRADE EXECUTED (Alpaca)* 🦙\n\n"
-                f"Successfully opened a `{qty}` share {side.upper()} position on **{sym}**!\n"
+                f"Successfully opened a `{actual_qty}` share {side.upper()} position on **{sym}**!\n"
                 f"• Target Entry: `{t['entry_price']}`\n"
-                f"• Actual Entry: `{current_price}`\n"
+                f"• Actual Entry: `{actual_entry}`\n"
                 f"• Target TP: `{tp_price}`\n"
                 f"• Target SL: `{sl_price}`\n\n"
                 f"_The internal monitor engine will actively track this position._"

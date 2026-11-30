@@ -560,9 +560,9 @@ async def run_hourly_portfolio_sync(today_opens=None):
             with database.db_session() as conn_active:
                 c_active = conn_active.cursor()
                 if chat_id:
-                    c_active.execute("SELECT id, symbol, entry_price, tp_price, sl_price, qty FROM AlpacaActiveTrades WHERE telegram_chat_id = ? AND status = 'open'", (chat_id,))
+                    c_active.execute("SELECT id, symbol, entry_price, tp_price, sl_price, qty, strategy, open_time FROM AlpacaActiveTrades WHERE telegram_chat_id = ? AND status = 'open'", (chat_id,))
                 else:
-                    c_active.execute("SELECT id, symbol, entry_price, tp_price, sl_price, qty FROM AlpacaActiveTrades WHERE web_user_id = ? AND status = 'open'", (web_user_id,))
+                    c_active.execute("SELECT id, symbol, entry_price, tp_price, sl_price, qty, strategy, open_time FROM AlpacaActiveTrades WHERE web_user_id = ? AND status = 'open'", (web_user_id,))
                 open_db_trades = c_active.fetchall()
             
             for row in open_db_trades:
@@ -572,6 +572,8 @@ async def run_hourly_portfolio_sync(today_opens=None):
                 tp_price = float(row[3]) if row[3] else None
                 sl_price = float(row[4]) if row[4] else None
                 qty_db = float(row[5]) if row[5] else 0.0
+                trade_strategy = (row[6] or "").strip() if len(row) > 6 else ""
+                open_time_raw = row[7] if len(row) > 7 and row[7] else 0
                 
                 if sym not in active_positions:
                     # Missing from Alpaca - manually closed!
@@ -612,30 +614,43 @@ async def run_hourly_portfolio_sync(today_opens=None):
                 y_high = y_row[0] if y_row else 0.0
                 y_low = y_row[1] if y_row else 999999.0
 
-                is_custom = strategy_name not in ["Mean Reversion Scalper", "Valkyrie Elite Scalper", "Sherpa Velocity Pullback"]
+                effective_strategy = trade_strategy or strategy_name
+                is_ai_rec_or_manual = (
+                    effective_strategy.lower().startswith("ai rec")
+                    or effective_strategy.lower() == "manual"
+                )
+                open_ts_sec = (open_time_raw / 1000.0) if open_time_raw > 1e12 else float(open_time_raw)
+                opened_today = False
+                if open_ts_sec > 0:
+                    from zoneinfo import ZoneInfo
+                    tz_et = ZoneInfo('US/Eastern')
+                    opened_today = datetime.fromtimestamp(open_ts_sec, tz=tz_et).date() >= datetime.now(tz_et).date()
+
+                is_custom = effective_strategy not in ["Mean Reversion Scalper", "Valkyrie Elite Scalper", "Sherpa Velocity Pullback", "None"] and not is_ai_rec_or_manual
                 exit_reason = None
                 
-                if is_custom:
-                    strategy_config = database.get_custom_strategy_config(user_id=web_user_id, name=strategy_name)
-                    if strategy_config:
-                        from custom_strategy_interpreter import CustomStrategyInterpreter
-                        import pandas as pd
-                        interpreter = CustomStrategyInterpreter(strategy_config)
-                        
-                        db_conn_2 = sqlite3.connect(STOCK_DB_PATH)
-                        df = pd.read_sql_query("SELECT * FROM StockDailyData WHERE symbol = ? ORDER BY date ASC", db_conn_2, params=(sym,))
-                        db_conn_2.close()
-                        if len(df) >= 60:
-                            df['date'] = pd.to_datetime(df['date'])
-                            df.set_index('date', inplace=True)
-                            df.sort_index(inplace=True)
-                            processed_df = interpreter.build_indicators(df)
-                            if interpreter.evaluate_conditions(processed_df, len(processed_df)-1, interpreter.exit_conditions):
-                                exit_reason = f"Dynamic Exit ({strategy_name})"
-                else:
-                    indicator_dict, _ = calculate_symbol_indicators_and_signal(sym)
-                    if indicator_dict and (indicator_dict['close'] > indicator_dict['sma_5'] or indicator_dict['rsi'] > 70):
-                        exit_reason = "Dynamic Exit (SMA5 or RSI > 70)"
+                if not is_ai_rec_or_manual and not opened_today:
+                    if is_custom:
+                        strategy_config = database.get_custom_strategy_config(user_id=web_user_id, name=effective_strategy)
+                        if strategy_config:
+                            from custom_strategy_interpreter import CustomStrategyInterpreter
+                            import pandas as pd
+                            interpreter = CustomStrategyInterpreter(strategy_config)
+                            
+                            db_conn_2 = sqlite3.connect(STOCK_DB_PATH)
+                            df = pd.read_sql_query("SELECT * FROM StockDailyData WHERE symbol = ? ORDER BY date ASC", db_conn_2, params=(sym,))
+                            db_conn_2.close()
+                            if len(df) >= 60:
+                                df['date'] = pd.to_datetime(df['date'])
+                                df.set_index('date', inplace=True)
+                                df.sort_index(inplace=True)
+                                processed_df = interpreter.build_indicators(df)
+                                if interpreter.evaluate_conditions(processed_df, len(processed_df)-1, interpreter.exit_conditions):
+                                    exit_reason = f"Dynamic Exit ({effective_strategy})"
+                    elif effective_strategy == "Sherpa Velocity Pullback":
+                        indicator_dict, _ = calculate_symbol_indicators_and_signal(sym)
+                        if indicator_dict and (indicator_dict['close'] > indicator_dict['sma_5'] or indicator_dict['rsi'] > 70):
+                            exit_reason = "Dynamic Exit (SMA5 or RSI > 70)"
                 
                 if not exit_reason:
                     if sl_price and y_low <= sl_price:
@@ -802,6 +817,19 @@ async def run_real_trader_execution(today_opens):
                     account = await database.make_alpaca_request_async(user, "GET", "/v2/account")
                     equity = float(account.get("equity", 0) or account.get("portfolio_value", 0))
                     buying_power = float(account.get("buying_power") or account.get("cash") or equity)
+
+                    # Skip any symbols that already have an open/pending order on Alpaca
+                    pending_order_symbols = set()
+                    try:
+                        open_orders = await database.make_alpaca_request_async(user, "GET", "/v2/orders?status=open")
+                        if isinstance(open_orders, list):
+                            pending_order_symbols = {o.get("symbol") for o in open_orders if o.get("symbol")}
+                    except Exception as ord_err:
+                        logger.warning(f"Failed to check open orders for {chat_id or f'web_{web_user_id}'}: {ord_err}")
+
+                    candidate_real_trades = [c for c in candidate_real_trades if c['symbol'] not in pending_order_symbols]
+                    if not candidate_real_trades:
+                        continue
                     
                     n_trades = len(candidate_real_trades)
                     max_notional_per_trade = (buying_power * 0.98) / n_trades if n_trades > 0 else 0
@@ -830,40 +858,65 @@ async def run_real_trader_execution(today_opens):
                             logger.warning(f"Sizing quantity is insufficient for {sym} (User: {chat_id or f'web_{web_user_id}'}). Cost basis ${qty * o_price:.2f} < $1.00 min.")
                             continue
                             
+                        from datetime import timezone
+                        today_tag = datetime.now(timezone.utc).strftime("%Y%m%d")
+                        uid_tag = str(chat_id or f"w{web_user_id}")
+                        client_oid = f"svp_{sym}_{today_tag}_{uid_tag}"[:48]
                         order_payload = {
                             "symbol": sym,
                             "qty": str(qty),
                             "side": "buy",
                             "type": "market",
-                            "time_in_force": "day"
+                            "time_in_force": "day",
+                            "client_order_id": client_oid
                         }
                         
                         logger.info(f"Submitting fractional market order for user {chat_id or f'web_{web_user_id}'} symbol {sym}: {order_payload}")
                         res = await database.make_alpaca_request_async(user, "POST", "/v2/orders", json_data=order_payload)
+
+                        # Resolve actual fill price & qty from Alpaca order response
+                        actual_entry = o_price
+                        actual_qty = qty
+                        if isinstance(res, dict):
+                            fill_p = float(res.get("filled_avg_price") or 0)
+                            fill_q = float(res.get("filled_qty") or 0)
+                            if fill_p <= 0 and res.get("id"):
+                                try:
+                                    await asyncio.sleep(0.6)
+                                    polled = await database.make_alpaca_request_async(user, "GET", f"/v2/orders/{res['id']}")
+                                    if isinstance(polled, dict):
+                                        fill_p = float(polled.get("filled_avg_price") or 0)
+                                        fill_q = float(polled.get("filled_qty") or fill_q or 0)
+                                except Exception:
+                                    pass
+                            if fill_p > 0:
+                                actual_entry = fill_p
+                            if fill_q > 0:
+                                actual_qty = fill_q
                         
                         # Store in local tracking DB
                         open_ts = int(time.time() * 1000)
                         database.add_alpaca_active_trade(
                             chat_id=chat_id,
                             symbol=sym,
-                            qty=qty,
-                            entry_price=o_price,
+                            qty=actual_qty,
+                            entry_price=actual_entry,
                             tp_price=tp_price,
                             sl_price=sl_price,
                             open_time=open_ts,
-                            web_user_id=web_user_id
+                            web_user_id=web_user_id,
+                            strategy=strategy_name
                         )
                         
                         from telegram import MessageEntity
-                        from datetime import datetime, timezone
                         now_ts = int(time.time())
                         now_dt = datetime.fromtimestamp(now_ts, tz=timezone.utc)
                         buy_text_before = (
                             "🦙 *Alpaca Stock Strategy: Buy Signal Triggered* 🦙\n\n"
                             f"Entered **{sym}** LONG at today's open.\n"
                             f"• Symbol: `{sym}`\n"
-                            f"• Qty: `{qty}` shares\n"
-                            f"• Entry Price: `${o_price:.2f}`\n"
+                            f"• Qty: `{actual_qty}` shares\n"
+                            f"• Entry Price: `${actual_entry:.2f}`\n"
                             f"• Take Profit: `${tp_price:.2f}`\n"
                             f"• Stop Loss: `${sl_price:.2f}`\n"
                             f"• Risk Allocated: `${risk_amt:.2f}` ({user.get('stock_risk_pct', 2.0)}% of equity)\n\n"
