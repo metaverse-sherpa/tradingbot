@@ -649,29 +649,36 @@ def get_active_signals_internal(bypass_cache=False):
             })
     return signals
 
-def get_balance_history_internal(user_id):
+def get_balance_history_internal(user_id, bypass_cache=False):
+    cache_key = ("balance_history", user_id)
+    now = time.time()
+    if not bypass_cache:
+        with RESPONSE_CACHE_LOCK:
+            if cache_key in RESPONSE_CACHE:
+                expiry, cached_hist = RESPONSE_CACHE[cache_key]
+                if now < expiry:
+                    return cached_hist
+
     with database.db_session() as conn:
         c = conn.cursor()
-        c.execute('SELECT timestamp, encrypted_crypto_balance, encrypted_stock_balance FROM PortfolioBalanceHistory WHERE user_id = ? ORDER BY timestamp ASC', (user_id,))
+        c.execute('SELECT timestamp, encrypted_stock_balance FROM PortfolioBalanceHistory WHERE user_id = ? ORDER BY timestamp ASC', (user_id,))
         rows = c.fetchall()
         
     history = []
     for r in rows:
         try:
-            crypto = float(database.decrypt(r[1])) if r[1] else 0
-        except Exception:
-            crypto = 0
-            
-        try:
-            stock = float(database.decrypt(r[2])) if r[2] else 0
+            stock = float(database.decrypt(r[1])) if r[1] else 0
         except Exception:
             stock = 0
             
         history.append({
             "timestamp": r[0],
-            "crypto": crypto,
+            "crypto": 0,
             "stock": stock
         })
+
+    with RESPONSE_CACHE_LOCK:
+        RESPONSE_CACHE[cache_key] = (now + 900, history)
     return history
 
 @trades_bp.route('/api/user/dashboard-summary', methods=['GET'])
@@ -680,21 +687,30 @@ def get_dashboard_summary():
     user = g.user
     bypass_cache = request.args.get("bypass_cache", "false").lower() == "true"
     user_risk = float(user.get("stock_risk_pct") or 2.0)
+    has_alpaca = bool(user.get("alpaca_api_key") and user.get("alpaca_api_secret"))
 
-    # Execute only active US Equities I/O calls concurrently (skip decommissioned crypto tasks)
-    f_stock_bal = THREAD_POOL.submit(get_balance_internal, user, 'stock', bypass_cache)
+    # Execute only necessary US Equities I/O calls concurrently:
+    # - Derive stock_balance directly from stock_stats (avoids duplicate Alpaca /v2/account call)
+    # - Skip free_stats when user already has Alpaca linked (unused on linked dashboard)
     f_stock_stats = THREAD_POOL.submit(get_stats_internal, user, 'stock', bypass_cache)
-    f_bal_hist = THREAD_POOL.submit(get_balance_history_internal, user["id"])
-    f_free_stats = THREAD_POOL.submit(get_free_stats_internal, bypass_cache, user_risk)
+    f_bal_hist = THREAD_POOL.submit(get_balance_history_internal, user["id"], bypass_cache)
     f_active_sigs = THREAD_POOL.submit(get_active_signals_internal, bypass_cache)
+    f_free_stats = None if has_alpaca else THREAD_POOL.submit(get_free_stats_internal, bypass_cache, user_risk)
+
+    stock_stats_res = f_stock_stats.result()
+    stock_bal_val = float((stock_stats_res.get("stock") or {}).get("portfolio_value", 0.0))
 
     return jsonify({
         "crypto_balance": {"crypto_balance": 0.0, "total_balance": 0.0},
-        "stock_balance": f_stock_bal.result(),
+        "stock_balance": {
+            "crypto_balance": 0.0,
+            "stock_balance": stock_bal_val,
+            "total_balance": stock_bal_val
+        },
         "crypto_stats": {"crypto": {"portfolio_value": 0.0, "overall_pnl": 0.0, "overall_pnl_pct": 0.0, "wins": 0, "losses": 0, "total_trades": 0, "win_rate": 0.0, "open_positions": 0, "unrealized_pnl": 0.0}},
-        "stock_stats": f_stock_stats.result(),
+        "stock_stats": stock_stats_res,
         "balance_history": f_bal_hist.result(),
-        "free_stats": f_free_stats.result(),
+        "free_stats": f_free_stats.result() if f_free_stats is not None else {"total_open": 0, "strategies": []},
         "active_signals": f_active_sigs.result()
     }), 200
 
@@ -755,52 +771,68 @@ def get_open_trades():
         def fetch_alpaca_open_trades():
             trades = []
             positions = database.make_alpaca_request(merged_user, "GET", "/v2/positions")
-            if isinstance(positions, list):
-                # Fetch recent closed orders once to resolve open_time for positions where we don't have local DB records
-                closed_orders_map = {}
+            if isinstance(positions, list) and positions:
+                # Batch-load open DB metadata in a single session (avoids N+1 queries and unnecessary /v2/orders calls)
+                active_meta = {}
+                theo_meta = {}
                 try:
-                    recent_orders = database.make_alpaca_request(
-                        merged_user,
-                        "GET",
-                        "/v2/orders",
-                        params={"status": "closed", "limit": 50}
-                    )
-                    if isinstance(recent_orders, list):
-                        for o in recent_orders:
-                            sym = o.get("symbol")
-                            if sym and sym not in closed_orders_map:
-                                closed_orders_map[sym] = o
-                except Exception as ord_err:
-                    print(f"Error fetching recent closed orders for open_time lookup: {ord_err}")
+                    with database.db_session() as conn:
+                        c = conn.cursor()
+                        c.execute("SELECT symbol, tp_price, sl_price, open_time, strategy FROM AlpacaActiveTrades WHERE status = 'open'")
+                        for row in c.fetchall():
+                            if row[0] and row[0] not in active_meta:
+                                active_meta[row[0]] = row
+                        c.execute("SELECT symbol, tp_price, sl_price, open_time, strategy FROM TheoreticalTrades WHERE status = 'open' AND tp_price > 0 AND sl_price > 0")
+                        for row in c.fetchall():
+                            if row[0] and row[0] not in theo_meta:
+                                theo_meta[row[0]] = row
+                except Exception as db_err:
+                    print(f"Alpaca DB batch lookup error: {db_err}")
 
+                # Only fetch /v2/orders if at least one position is missing open_time in local DB
+                closed_orders_map = {}
+                needs_order_lookup = any(
+                    not (active_meta.get(p.get("symbol")) and active_meta[p.get("symbol")][3])
+                    and not (theo_meta.get(p.get("symbol")) and theo_meta[p.get("symbol")][3])
+                    for p in positions
+                )
+                if needs_order_lookup:
+                    try:
+                        recent_orders = database.make_alpaca_request(
+                            merged_user,
+                            "GET",
+                            "/v2/orders",
+                            params={"status": "closed", "limit": 50}
+                        )
+                        if isinstance(recent_orders, list):
+                            for o in recent_orders:
+                                sym = o.get("symbol")
+                                if sym and sym not in closed_orders_map:
+                                    closed_orders_map[sym] = o
+                    except Exception as ord_err:
+                        print(f"Error fetching recent closed orders for open_time lookup: {ord_err}")
+
+                default_strat = merged_user.get("active_stock_strategy", "Sherpa Velocity Pullback")
                 for p in positions:
+                    sym = p.get("symbol")
                     tp_price = 0.0
                     sl_price = 0.0
                     open_time = 0
-                    try:
-                        with database.db_session() as conn:
-                            c = conn.cursor()
-                            c.execute("SELECT tp_price, sl_price, open_time FROM AlpacaActiveTrades WHERE symbol = ? AND status = 'open' LIMIT 1", (p.get("symbol"),))
-                            row = c.fetchone()
-                            if row:
-                                tp_price = float(row[0] or 0.0)
-                                sl_price = float(row[1] or 0.0)
-                                open_time = int(row[2] or 0)
-                                strategy = merged_user.get("active_stock_strategy", "Sherpa Velocity Pullback")
-                            else:
-                                # Fallback: Check TheoreticalTrades for active signal data
-                                c.execute("SELECT tp_price, sl_price, open_time, strategy FROM TheoreticalTrades WHERE symbol = ? AND status = 'open' AND tp_price > 0 AND sl_price > 0 LIMIT 1", (p.get("symbol"),))
-                                row_t = c.fetchone()
-                                if row_t:
-                                    tp_price = float(row_t[0] or 0.0)
-                                    sl_price = float(row_t[1] or 0.0)
-                                    open_time = int(row_t[2] or 0)
-                                    strategy = row_t[3] or merged_user.get("active_stock_strategy", "Sherpa Velocity Pullback")
-                                else:
-                                    strategy = merged_user.get("active_stock_strategy", "Sherpa Velocity Pullback")
-                    except Exception as db_err:
-                        strategy = merged_user.get("active_stock_strategy", "Sherpa Velocity Pullback")
-                        print(f"Alpaca DB lookup error: {db_err}")
+                    strategy = default_strat
+
+                    row = active_meta.get(sym)
+                    if row:
+                        tp_price = float(row[1] or 0.0)
+                        sl_price = float(row[2] or 0.0)
+                        open_time = int(row[3] or 0)
+                        strategy = row[4] or default_strat
+                    else:
+                        row_t = theo_meta.get(sym)
+                        if row_t:
+                            tp_price = float(row_t[1] or 0.0)
+                            sl_price = float(row_t[2] or 0.0)
+                            open_time = int(row_t[3] or 0)
+                            strategy = row_t[4] or default_strat
 
                     if open_time == 0:
                         o = closed_orders_map.get(p.get("symbol"))

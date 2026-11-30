@@ -27,14 +27,27 @@ const Dashboard: React.FC = () => {
     : '';
 
   const navigate = useNavigate();
-  const [loading, setLoading] = useState(true);
-  const [signalsLoading, setSignalsLoading] = useState(true);
-  const [stockData, setStockData] = useState({ bal: 0, open: 0, wins: 0, losses: 0, pnl: 0, pnl_pct: 0, chart: [] as {value: number, x: string}[] });
-  const [stockSignalCount, setStockSignalCount] = useState(0);
-  const [activeSignals, setActiveSignals] = useState<any[]>([]);
-  const [freeStats, setFreeStats] = useState<any[]>([]);
-  const [openTrades, setOpenTrades] = useState<any[]>([]);
-  const [openTradesLoading, setOpenTradesLoading] = useState(true);
+  const dashCacheKey = user?.id ? `dashboard_cache_v1_${user.id}` : null;
+  const cachedDash = React.useMemo(() => {
+    if (!dashCacheKey) return null;
+    try {
+      const raw = localStorage.getItem(dashCacheKey);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }, [dashCacheKey]);
+
+  const [loading, setLoading] = useState(!cachedDash?.stockData);
+  const [signalsLoading, setSignalsLoading] = useState(!cachedDash);
+  const [stockData, setStockData] = useState(
+    cachedDash?.stockData || { bal: 0, open: 0, wins: 0, losses: 0, pnl: 0, pnl_pct: 0, chart: [] as {value: number, x: string}[] }
+  );
+  const [stockSignalCount, setStockSignalCount] = useState<number>(cachedDash?.stockSignalCount ?? 0);
+  const [activeSignals, setActiveSignals] = useState<any[]>(cachedDash?.activeSignals || []);
+  const [freeStats, setFreeStats] = useState<any[]>(cachedDash?.freeStats || []);
+  const [openTrades, setOpenTrades] = useState<any[]>(cachedDash?.openTrades || []);
+  const [openTradesLoading, setOpenTradesLoading] = useState(!cachedDash?.openTrades);
   const [expandedTradeId, setExpandedTradeId] = useState<string | null>(null);
   const [expandedSignalId, setExpandedSignalId] = useState<string | null>(null);
   const [shareTrade, setShareTrade] = useState<{trade: any, type: 'crypto'|'stock', roe: number, pnl: number} | null>(null);
@@ -125,7 +138,8 @@ const Dashboard: React.FC = () => {
   }, [openTrades.length]);
 
   useEffect(() => {
-    fetchData();
+    // If we hydrated instantly from cache, refresh silently in the background
+    fetchData(false, Boolean(cachedDash?.stockData));
     
     // Auto-refresh every 15 minutes during US market hours or when open trades exist
     const interval = setInterval(() => {
@@ -142,6 +156,12 @@ const Dashboard: React.FC = () => {
       const openRes = await api.get(`/trades/open${bypassCache ? '?bypass_cache=true' : ''}`);
       const validOpenTrades = (Array.isArray(openRes.data) ? openRes.data : []).filter((t: any) => !String(t?.id ?? '').startsWith('local-'));
       setOpenTrades(validOpenTrades);
+      if (dashCacheKey) {
+        try {
+          const prev = JSON.parse(localStorage.getItem(dashCacheKey) || '{}');
+          localStorage.setItem(dashCacheKey, JSON.stringify({ ...prev, openTrades: validOpenTrades, updatedAt: Date.now() }));
+        } catch {}
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -206,7 +226,7 @@ const Dashboard: React.FC = () => {
       const sBalAmount = sBal.data?.stock_balance || 0;
       const sChart = buildChartData(sBalAmount);
 
-      setStockData({
+      const nextStockData = {
         bal: sBalAmount,
         open: sStats.data?.stock?.open_positions || 0,
         wins: sStats.data?.stock?.wins || 0,
@@ -214,10 +234,28 @@ const Dashboard: React.FC = () => {
         pnl: sStats.data?.stock?.overall_pnl || 0,
         pnl_pct: sStats.data?.stock?.overall_pnl_pct || 0,
         chart: sChart
-      });
+      };
+      setStockData(nextStockData);
       
       setActiveSignals(signals);
       setStockSignalCount(signals.length);
+
+      if (dashCacheKey) {
+        try {
+          const prev = JSON.parse(localStorage.getItem(dashCacheKey) || '{}');
+          localStorage.setItem(
+            dashCacheKey,
+            JSON.stringify({
+              ...prev,
+              stockData: nextStockData,
+              activeSignals: signals,
+              stockSignalCount: signals.length,
+              freeStats: freeStatsRes.data?.strategies || [],
+              updatedAt: Date.now()
+            })
+          );
+        } catch {}
+      }
       
     } catch (e) {
       console.error('Error fetching dashboard data', e);
