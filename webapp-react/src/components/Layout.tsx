@@ -309,57 +309,57 @@ const Layout: React.FC = () => {
 
         {/* Unified Bottom Navbar */}
         {showAuthenticatedUI && (
-          <div className="fixed bottom-0 left-0 right-0 md:bottom-6 md:left-1/2 md:-translate-x-1/2 md:right-auto bg-[#131620]/95 md:bg-[#1f2028]/95 backdrop-blur-xl border-t md:border border-white/10 z-50 px-2 py-2 flex items-center justify-center gap-1 md:gap-2 pb-safe md:rounded-2xl shadow-2xl overflow-x-auto no-scrollbar max-w-full">
-            <Link to="/dashboard" className={`flex flex-col md:flex-row items-center justify-center gap-1.5 md:gap-2 min-w-[64px] md:min-w-0 px-2 md:px-4 py-2 rounded-lg transition-colors ${location.pathname === '/dashboard' ? 'text-cyan-400 md:bg-white/10 md:text-white' : 'text-gray-500 hover:text-gray-300 md:text-gray-400 md:hover:text-white md:hover:bg-white/5'}`}>
-              <LayoutDashboardIcon size={20} className="md:w-4 md:h-4" />
-              <span className="text-[10px] md:text-sm font-medium whitespace-nowrap">Dashboard</span>
+          <div className="fixed bottom-0 left-0 right-0 md:bottom-6 md:left-1/2 md:-translate-x-1/2 md:right-auto bg-[#131620]/95 md:bg-[#1f2028]/95 backdrop-blur-xl border-t md:border border-white/10 z-50 px-1 sm:px-2 py-1.5 md:py-2 flex items-center justify-around md:justify-center gap-0.5 md:gap-2 pb-safe md:rounded-2xl shadow-2xl max-w-full">
+            <Link to="/dashboard" className={`flex-1 md:flex-none min-w-0 flex flex-col md:flex-row items-center justify-center gap-1 md:gap-2 px-1 md:px-4 py-1.5 md:py-2 rounded-lg transition-colors ${location.pathname === '/dashboard' ? 'text-cyan-400 md:bg-white/10 md:text-white' : 'text-gray-500 hover:text-gray-300 md:text-gray-400 md:hover:text-white md:hover:bg-white/5'}`}>
+              <LayoutDashboardIcon size={18} className="md:w-4 md:h-4 shrink-0" />
+              <span className="text-[9.5px] sm:text-[10px] md:text-sm font-medium whitespace-nowrap truncate max-w-full">Dashboard</span>
             </Link>
             {isPremium && (
-              <Link to="/portfolio" className={`hidden md:flex flex-col md:flex-row items-center justify-center gap-1.5 md:gap-2 min-w-[64px] md:min-w-0 px-2 md:px-4 py-2 rounded-lg transition-colors ${location.pathname === '/portfolio' ? 'text-cyan-400 md:bg-white/10 md:text-white' : 'text-gray-500 hover:text-gray-300 md:text-gray-400 md:hover:text-white md:hover:bg-white/5'}`}>
-                <BriefcaseIcon size={20} className="md:w-4 md:h-4" />
-                <span className="text-[10px] md:text-sm font-medium whitespace-nowrap">Portfolio</span>
+              <Link to="/portfolio" className={`hidden md:flex md:flex-none flex-col md:flex-row items-center justify-center gap-1 md:gap-2 px-1 md:px-4 py-1.5 md:py-2 rounded-lg transition-colors ${location.pathname === '/portfolio' ? 'text-cyan-400 md:bg-white/10 md:text-white' : 'text-gray-500 hover:text-gray-300 md:text-gray-400 md:hover:text-white md:hover:bg-white/5'}`}>
+                <BriefcaseIcon size={18} className="md:w-4 md:h-4 shrink-0" />
+                <span className="text-[9.5px] sm:text-[10px] md:text-sm font-medium whitespace-nowrap">Portfolio</span>
               </Link>
             )}
             {showAdvancedTabs && (
-              <Link to="/trades" className={`flex flex-col md:flex-row items-center justify-center gap-1.5 md:gap-2 min-w-[64px] md:min-w-0 px-2 md:px-4 py-2 rounded-lg transition-colors ${location.pathname === '/trades' ? 'text-cyan-400 md:bg-white/10 md:text-white' : 'text-gray-500 hover:text-gray-300 md:text-gray-400 md:hover:text-white md:hover:bg-white/5'}`}>
-                <TrendingUpIcon size={20} className="md:w-4 md:h-4" />
-                <span className="text-[10px] md:text-sm font-medium whitespace-nowrap">Trades</span>
+              <Link to="/trades" className={`flex-1 md:flex-none min-w-0 flex flex-col md:flex-row items-center justify-center gap-1 md:gap-2 px-1 md:px-4 py-1.5 md:py-2 rounded-lg transition-colors ${location.pathname === '/trades' ? 'text-cyan-400 md:bg-white/10 md:text-white' : 'text-gray-500 hover:text-gray-300 md:text-gray-400 md:hover:text-white md:hover:bg-white/5'}`}>
+                <TrendingUpIcon size={18} className="md:w-4 md:h-4 shrink-0" />
+                <span className="text-[9.5px] sm:text-[10px] md:text-sm font-medium whitespace-nowrap truncate max-w-full">Trades</span>
               </Link>
             )}
             {isPremium && (
-              <Link to="/recommendations" className={`flex flex-col md:flex-row items-center justify-center gap-1.5 md:gap-2 min-w-[64px] md:min-w-0 px-2 md:px-4 py-2 rounded-lg transition-colors ${location.pathname === '/recommendations' ? 'text-cyan-400 md:bg-white/10 md:text-white' : 'text-gray-500 hover:text-gray-300 md:text-gray-400 md:hover:text-white md:hover:bg-white/5'}`}>
-                <SparklesIcon size={20} className="md:w-4 md:h-4" />
-                <span className="text-[10px] md:text-sm font-medium whitespace-nowrap">AI Picks</span>
+              <Link to="/recommendations" className={`flex-1 md:flex-none min-w-0 flex flex-col md:flex-row items-center justify-center gap-1 md:gap-2 px-1 md:px-4 py-1.5 md:py-2 rounded-lg transition-colors ${location.pathname === '/recommendations' ? 'text-cyan-400 md:bg-white/10 md:text-white' : 'text-gray-500 hover:text-gray-300 md:text-gray-400 md:hover:text-white md:hover:bg-white/5'}`}>
+                <SparklesIcon size={18} className="md:w-4 md:h-4 shrink-0" />
+                <span className="text-[9.5px] sm:text-[10px] md:text-sm font-medium whitespace-nowrap truncate max-w-full">AI Picks</span>
               </Link>
             )}
             {showAdvancedTabs && (
-              <Link to="/signals" className={`flex flex-col md:flex-row items-center justify-center gap-1.5 md:gap-2 min-w-[64px] md:min-w-0 px-2 md:px-4 py-2 rounded-lg transition-colors ${location.pathname === '/signals' ? 'text-cyan-400 md:bg-white/10 md:text-white' : 'text-gray-500 hover:text-gray-300 md:text-gray-400 md:hover:text-white md:hover:bg-white/5'}`}>
-                <ActivityIcon size={20} className="md:w-4 md:h-4" />
-                <span className="text-[10px] md:text-sm font-medium whitespace-nowrap">Signals</span>
+              <Link to="/signals" className={`flex-1 md:flex-none min-w-0 flex flex-col md:flex-row items-center justify-center gap-1 md:gap-2 px-1 md:px-4 py-1.5 md:py-2 rounded-lg transition-colors ${location.pathname === '/signals' ? 'text-cyan-400 md:bg-white/10 md:text-white' : 'text-gray-500 hover:text-gray-300 md:text-gray-400 md:hover:text-white md:hover:bg-white/5'}`}>
+                <ActivityIcon size={18} className="md:w-4 md:h-4 shrink-0" />
+                <span className="text-[9.5px] sm:text-[10px] md:text-sm font-medium whitespace-nowrap truncate max-w-full">Signals</span>
               </Link>
             )}
 
             {!isPremium && (
-              <Link to="/premium" className={`flex flex-col md:flex-row items-center justify-center gap-1.5 md:gap-2 min-w-[64px] md:min-w-0 px-2 md:px-4 py-2 rounded-lg transition-colors ${location.pathname === '/premium' ? 'text-yellow-500 md:bg-yellow-500/20' : 'text-gray-500 hover:text-yellow-500 md:text-gray-400 md:hover:bg-white/5'}`}>
-                <CrownIcon size={20} className="md:w-4 md:h-4" />
-                <span className="text-[10px] md:text-sm font-medium whitespace-nowrap">Premium</span>
+              <Link to="/premium" className={`flex-1 md:flex-none min-w-0 flex flex-col md:flex-row items-center justify-center gap-1 md:gap-2 px-1 md:px-4 py-1.5 md:py-2 rounded-lg transition-colors ${location.pathname === '/premium' ? 'text-yellow-500 md:bg-yellow-500/20' : 'text-gray-500 hover:text-yellow-500 md:text-gray-400 md:hover:bg-white/5'}`}>
+                <CrownIcon size={18} className="md:w-4 md:h-4 shrink-0" />
+                <span className="text-[9.5px] sm:text-[10px] md:text-sm font-medium whitespace-nowrap truncate max-w-full">Premium</span>
               </Link>
             )}
             {!showAdvancedTabs && (
-              <Link to="/strategies" className={`flex flex-col md:flex-row items-center justify-center gap-1.5 md:gap-2 min-w-[64px] md:min-w-0 px-2 md:px-4 py-2 rounded-lg transition-colors ${location.pathname === '/strategies' ? 'text-cyan-400 md:bg-white/10 md:text-white' : 'text-gray-500 hover:text-gray-300 md:text-gray-400 md:hover:text-white md:hover:bg-white/5'}`}>
-                <BookOpenIcon size={20} className="md:w-4 md:h-4" />
-                <span className="text-[10px] md:text-sm font-medium whitespace-nowrap">Strategies</span>
+              <Link to="/strategies" className={`flex-1 md:flex-none min-w-0 flex flex-col md:flex-row items-center justify-center gap-1 md:gap-2 px-1 md:px-4 py-1.5 md:py-2 rounded-lg transition-colors ${location.pathname === '/strategies' ? 'text-cyan-400 md:bg-white/10 md:text-white' : 'text-gray-500 hover:text-gray-300 md:text-gray-400 md:hover:text-white md:hover:bg-white/5'}`}>
+                <BookOpenIcon size={18} className="md:w-4 md:h-4 shrink-0" />
+                <span className="text-[9.5px] sm:text-[10px] md:text-sm font-medium whitespace-nowrap truncate max-w-full">Strategies</span>
               </Link>
             )}
             {displayUser?.is_admin && (
-              <Link to="/admin" className={`flex flex-col md:flex-row items-center justify-center gap-1.5 md:gap-2 min-w-[64px] md:min-w-0 px-2 md:px-4 py-2 rounded-lg transition-colors ${location.pathname === '/admin' ? 'text-purple-400 md:bg-purple-400/20' : 'text-gray-500 hover:text-purple-400 md:text-gray-400 md:hover:bg-white/5'}`}>
-                <ShieldAlertIcon size={20} className="md:w-4 md:h-4" />
-                <span className="text-[10px] md:text-sm font-medium whitespace-nowrap">Admin</span>
+              <Link to="/admin" className={`flex-1 md:flex-none min-w-0 flex flex-col md:flex-row items-center justify-center gap-1 md:gap-2 px-1 md:px-4 py-1.5 md:py-2 rounded-lg transition-colors ${location.pathname === '/admin' ? 'text-purple-400 md:bg-purple-400/20' : 'text-gray-500 hover:text-purple-400 md:text-gray-400 md:hover:bg-white/5'}`}>
+                <ShieldAlertIcon size={18} className="md:w-4 md:h-4 shrink-0" />
+                <span className="text-[9.5px] sm:text-[10px] md:text-sm font-medium whitespace-nowrap truncate max-w-full">Admin</span>
               </Link>
             )}
-            <Link to="/settings" className={`flex flex-col md:flex-row items-center justify-center gap-1.5 md:gap-2 min-w-[64px] md:min-w-0 px-2 md:px-4 py-2 rounded-lg transition-colors ${location.pathname === '/settings' ? 'text-cyan-400 md:bg-white/10 md:text-white' : 'text-gray-500 hover:text-gray-300 md:text-gray-400 md:hover:text-white md:hover:bg-white/5'}`}>
-              <SettingsIcon size={20} className="md:w-4 md:h-4" />
-              <span className="text-[10px] md:text-sm font-medium whitespace-nowrap">Settings</span>
+            <Link to="/settings" className={`flex-1 md:flex-none min-w-0 flex flex-col md:flex-row items-center justify-center gap-1 md:gap-2 px-1 md:px-4 py-1.5 md:py-2 rounded-lg transition-colors ${location.pathname === '/settings' ? 'text-cyan-400 md:bg-white/10 md:text-white' : 'text-gray-500 hover:text-gray-300 md:text-gray-400 md:hover:text-white md:hover:bg-white/5'}`}>
+              <SettingsIcon size={18} className="md:w-4 md:h-4 shrink-0" />
+              <span className="text-[9.5px] sm:text-[10px] md:text-sm font-medium whitespace-nowrap truncate max-w-full">Settings</span>
             </Link>
           </div>
         )}
