@@ -1269,12 +1269,100 @@ def get_trades_history():
     
     return jsonify(history), 200
 
+def _close_alpaca_position_sync(user, tg_user, chat_id, symbol):
+    """
+    Lightweight, synchronous Alpaca position close for POST /api/trades/close.
+    Avoids importing bot.handlers.trading (ccxt/telegram/matplotlib) inside Gunicorn workers.
+    """
+    sym = str(symbol or "").upper().strip()
+    if not sym:
+        return False, "Symbol required."
+
+    merged = {}
+    if user:
+        merged.update(user)
+    if tg_user:
+        for k, v in tg_user.items():
+            if v is not None and v != "":
+                merged[k] = v
+
+    if not merged.get("alpaca_api_key") or not merged.get("alpaca_api_secret"):
+        return False, "Alpaca API keys are missing. Please connect your Alpaca account in Settings."
+
+    # Fetch live position first to get accurate entry price & qty
+    live_entry = 0.0
+    live_qty = 0.0
+    live_price = 0.0
+    try:
+        pos = database.make_alpaca_request(merged, "GET", f"/v2/positions/{sym}")
+        if isinstance(pos, dict):
+            live_entry = float(pos.get("avg_entry_price") or 0)
+            live_qty = float(pos.get("qty") or 0)
+            live_price = float(pos.get("current_price") or 0)
+    except Exception as pos_err:
+        err_l = str(pos_err).lower()
+        if "404" in err_l or "position does not exist" in err_l:
+            # Already closed on Alpaca — reconcile any open local DB rows cleanly
+            open_rows = database.get_open_alpaca_trades_by_user(chat_id, web_user_id=user.get("id"))
+            for tr in open_rows:
+                if str(tr.get("symbol") or "").upper() == sym:
+                    ep = float(tr.get("entry_price") or 0)
+                    database.close_alpaca_trade(tr["id"], int(time.time() * 1000), ep, 0.0, 0.0)
+            return True, f"Position {sym} was already closed on Alpaca; local tracking synced."
+
+    # Liquidate position via DELETE /v2/positions/{sym}
+    close_res = database.make_alpaca_request(merged, "DELETE", f"/v2/positions/{sym}")
+    actual_exit = live_price
+    actual_qty = live_qty
+    order_id = None
+    if isinstance(close_res, dict):
+        fill_p = float(close_res.get("filled_avg_price") or 0)
+        fill_q = float(close_res.get("filled_qty") or 0)
+        order_id = close_res.get("id")
+        if fill_p > 0:
+            actual_exit = fill_p
+        if fill_q > 0:
+            actual_qty = fill_q
+
+    now_ms = int(time.time() * 1000)
+    open_rows = database.get_open_alpaca_trades_by_user(chat_id, web_user_id=user.get("id"))
+    matched = [tr for tr in open_rows if str(tr.get("symbol") or "").upper() == sym]
+    for tr in matched:
+        ep = live_entry or float(tr.get("entry_price") or 0)
+        q = actual_qty or float(tr.get("qty") or 0)
+        exit_p = actual_exit or ep
+        pnl_raw = (exit_p - ep) * q if ep > 0 else 0.0
+        pnl_pct = ((exit_p - ep) / ep) * 100 if ep > 0 else 0.0
+        database.close_alpaca_trade(tr["id"], now_ms, exit_p, pnl_raw, pnl_pct)
+
+    # Background fill-price sync if Alpaca hasn't populated filled_avg_price yet (0ms added to HTTP response)
+    if order_id and matched and (not isinstance(close_res, dict) or float(close_res.get("filled_avg_price") or 0) <= 0):
+        matched_ids = [(tr["id"], live_entry or float(tr.get("entry_price") or 0), actual_qty or float(tr.get("qty") or 0)) for tr in matched]
+        def _sync_close_fill():
+            try:
+                time.sleep(1.0)
+                polled = database.make_alpaca_request(merged, "GET", f"/v2/orders/{order_id}")
+                if isinstance(polled, dict):
+                    fp = float(polled.get("filled_avg_price") or 0)
+                    fq = float(polled.get("filled_qty") or 0)
+                    if fp > 0:
+                        for tid, ep, q_fb in matched_ids:
+                            q_use = fq if fq > 0 else q_fb
+                            pr = (fp - ep) * q_use if ep > 0 else 0.0
+                            pp = ((fp - ep) / ep) * 100 if ep > 0 else 0.0
+                            database.close_alpaca_trade(tid, now_ms, fp, pr, pp)
+            except Exception:
+                pass
+        THREAD_POOL.submit(_sync_close_fill)
+
+    return True, f"Closed {sym} position on Alpaca ({actual_qty} shares @ ${actual_exit:.2f})."
+
+
 @trades_bp.route('/api/trades/close', methods=['POST'])
 @require_auth
 def close_trade():
     data = request.json or {}
     trade_id = data.get("id")
-    trade_type = data.get("type", "crypto")
     symbol = data.get("symbol")
     
     if not trade_id:
@@ -1290,11 +1378,7 @@ def close_trade():
         chat_id = user["id"] + 1000000000
         
     try:
-        from bot.handlers.trading import close_single_position
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        success, msg = loop.run_until_complete(close_single_position(chat_id, symbol))
-        loop.close()
+        success, msg = _close_alpaca_position_sync(user, tg_user, chat_id, symbol)
         
         if success:
             try:
@@ -2707,42 +2791,59 @@ def _execute_manual_stock_trade_sync(user, tg_user, chat_id, trade_id):
     if not api_key or not api_secret:
         return False, "❌ Alpaca API keys are missing. Please connect your Alpaca account in Settings."
 
-    # 1. Check market open via Alpaca /v2/clock
-    try:
-        clock = database.make_alpaca_request(merged, "GET", "/v2/clock")
-        if isinstance(clock, dict) and not clock.get("is_open", False):
-            return False, "❌ Stock market is currently closed. Live stock trades can only be opened during market hours."
-    except Exception as clock_err:
-        print(f"Alpaca /v2/clock check warning in manual_trade: {clock_err}")
+    # 1-4. Run all 4 pre-order Alpaca reads concurrently in THREAD_POOL (<1s total)
+    def _fetch_clock():
+        try:
+            return database.make_alpaca_request(merged, "GET", "/v2/clock")
+        except Exception as clock_err:
+            print(f"Alpaca /v2/clock check warning in manual_trade: {clock_err}")
+            return None
 
-    # 2. Fetch live stock price (always specify feed=iex + strict timeout)
-    current_price = 0.0
-    try:
-        headers = {
-            "APCA-API-KEY-ID": api_key,
-            "APCA-API-SECRET-KEY": api_secret,
-        }
-        snap_resp = requests.get(
-            f"https://data.alpaca.markets/v2/stocks/snapshots?symbols={sym}&feed=iex",
-            headers=headers,
-            timeout=8,
-        )
-        if snap_resp.status_code == 200:
-            snap = snap_resp.json().get(sym) or {}
-            current_price = float(
-                (snap.get("latestTrade") or {}).get("p")
-                or (snap.get("dailyBar") or {}).get("c")
-                or 0.0
+    def _fetch_snapshot_price():
+        try:
+            headers = {
+                "APCA-API-KEY-ID": api_key,
+                "APCA-API-SECRET-KEY": api_secret,
+            }
+            snap_resp = requests.get(
+                f"https://data.alpaca.markets/v2/stocks/snapshots?symbols={sym}&feed=iex",
+                headers=headers,
+                timeout=8,
             )
-    except Exception as price_err:
-        print(f"Alpaca snapshot price error for {sym}: {price_err}")
+            if snap_resp.status_code == 200:
+                snap = snap_resp.json().get(sym) or {}
+                return float(
+                    (snap.get("latestTrade") or {}).get("p")
+                    or (snap.get("dailyBar") or {}).get("c")
+                    or 0.0
+                )
+        except Exception as price_err:
+            print(f"Alpaca snapshot price error for {sym}: {price_err}")
+        return 0.0
 
-    if current_price <= 0:
-        current_price = float(t.get("current_price") or t.get("entry_price") or 0.0)
+    def _fetch_account():
+        return database.make_alpaca_request(merged, "GET", "/v2/account")
+
+    def _fetch_open_orders():
+        try:
+            return database.make_alpaca_request(merged, "GET", "/v2/orders", params={"status": "open", "symbols": sym})
+        except Exception:
+            return []
+
+    f_clock = THREAD_POOL.submit(_fetch_clock)
+    f_price = THREAD_POOL.submit(_fetch_snapshot_price)
+    f_acc = THREAD_POOL.submit(_fetch_account)
+    f_orders = THREAD_POOL.submit(_fetch_open_orders)
+
+    clock = f_clock.result(timeout=8.0)
+    if isinstance(clock, dict) and not clock.get("is_open", False):
+        return False, "❌ Stock market is currently closed. Live stock trades can only be opened during market hours."
+
+    current_price = f_price.result(timeout=9.0) or float(t.get("current_price") or t.get("entry_price") or 0.0)
     if current_price <= 0:
         return False, "❌ Failed to fetch the current market price. Cannot execute trade."
 
-    # 3. Validate SL / TP bounds
+    # Validate SL / TP bounds
     is_long = side in ("BUY", "LONG", "L")
     exec_side = "buy" if is_long else "sell"
     if is_long:
@@ -2757,9 +2858,8 @@ def _execute_manual_stock_trade_sync(user, tg_user, chat_id, trade_id):
     if sl_dist <= 0:
         return False, "❌ Stop Loss distance calculation error. Cancelling trade."
 
-    # 4. Check account health, PDT guardrails, and buying power
     try:
-        account = database.make_alpaca_request(merged, "GET", "/v2/account")
+        account = f_acc.result(timeout=8.0)
         is_healthy, health_reason = database.check_alpaca_account_health(account)
         if not is_healthy:
             return False, f"⚠️ {health_reason}"
@@ -2784,13 +2884,9 @@ def _execute_manual_stock_trade_sync(user, tg_user, chat_id, trade_id):
     if qty <= 0:
         return False, f"⚠️ Your allocated risk (${risk_amt:.2f}) or buying power (${buying_power:.2f}) is too small to open {sym}."
 
-    # 5. Prevent duplicate pending open orders
-    try:
-        open_orders = database.make_alpaca_request(merged, "GET", "/v2/orders", params={"status": "open", "symbols": sym})
-        if isinstance(open_orders, list) and len(open_orders) > 0:
-            return False, f"⚠️ You already have an open pending Alpaca order for {sym}."
-    except Exception:
-        pass
+    open_orders = f_orders.result(timeout=8.0)
+    if isinstance(open_orders, list) and len(open_orders) > 0:
+        return False, f"⚠️ You already have an open pending Alpaca order for {sym}."
 
     # 6. Submit market order with idempotent client_order_id and resolve actual fill price
     client_oid = f"man_{sym}_{int(time.time())}_{chat_id}"[:48]
@@ -2806,20 +2902,16 @@ def _execute_manual_stock_trade_sync(user, tg_user, chat_id, trade_id):
         order_res = database.make_alpaca_request(merged, "POST", "/v2/orders", json_data=order_payload)
         actual_entry = current_price
         actual_qty = qty
+        order_id = None
+        needs_fill_sync = False
         if isinstance(order_res, dict):
             fill_p = float(order_res.get("filled_avg_price") or 0)
             fill_q = float(order_res.get("filled_qty") or 0)
-            if fill_p <= 0 and order_res.get("id"):
-                try:
-                    time.sleep(0.6)
-                    polled = database.make_alpaca_request(merged, "GET", f"/v2/orders/{order_res['id']}")
-                    if isinstance(polled, dict):
-                        fill_p = float(polled.get("filled_avg_price") or 0)
-                        fill_q = float(polled.get("filled_qty") or fill_q or 0)
-                except Exception:
-                    pass
+            order_id = order_res.get("id")
             if fill_p > 0:
                 actual_entry = fill_p
+            elif order_id:
+                needs_fill_sync = True
             if fill_q > 0:
                 actual_qty = fill_q
 
@@ -2837,6 +2929,25 @@ def _execute_manual_stock_trade_sync(user, tg_user, chat_id, trade_id):
             strategy=trade_strategy,
         )
         database.update_position_status(chat_id, True, web_user_id=user.get("id"))
+
+        # Background fill-price sync (0ms added to HTTP response; also backed by WS trade_updates)
+        if needs_fill_sync and order_id:
+            def _sync_open_fill():
+                try:
+                    time.sleep(1.0)
+                    polled = database.make_alpaca_request(merged, "GET", f"/v2/orders/{order_id}")
+                    if isinstance(polled, dict):
+                        fp = float(polled.get("filled_avg_price") or 0)
+                        fq = float(polled.get("filled_qty") or 0)
+                        if fp > 0:
+                            open_rows = database.get_open_alpaca_trades_by_user(chat_id, web_user_id=user.get("id"))
+                            for tr in open_rows:
+                                if str(tr.get("symbol") or "").upper() == sym:
+                                    database.update_alpaca_trade_fill(tr["id"], fp, fq if fq > 0 else None)
+                except Exception:
+                    pass
+            THREAD_POOL.submit(_sync_open_fill)
+
         msg = (
             f"✅ Live Alpaca trade executed for {sym}: {actual_qty} shares @ ${actual_entry:.2f} "
             f"(TP ${tp_price:.2f} | SL ${sl_price:.2f})."
@@ -3220,14 +3331,13 @@ def quick_exec_token():
                 sl_price = t.get('sl_price', 0.0)
                 return make_response(_render_quick_exec_confirmation_html(token, symbol, side, entry_price, tp_price, sl_price), 200)
 
-            # 4. If confirmed, execute manual trade
-            from bot.handlers.trading import execute_manual_trade
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            try:
-                success, msg = loop.run_until_complete(execute_manual_trade(chat_id, signal_id))
-            finally:
-                loop.close()
+            # 4. If confirmed, execute manual stock trade via lightweight synchronous helper
+            from web_api.db_web import get_web_user_by_id
+            web_u = get_web_user_by_id(user_id) if user_id <= 1000000 else None
+            tg_u = database.get_user(chat_id) if chat_id else None
+            if not web_u and tg_u and tg_u.get("web_user_id"):
+                web_u = get_web_user_by_id(tg_u["web_user_id"])
+            success, msg = _execute_manual_stock_trade_sync(web_u or {"id": user_id}, tg_u, chat_id, signal_id)
                 
             if success:
                 c.execute("UPDATE PendingMarketOrders SET status = 'executed', executed_at = ? WHERE token = ?", (int(time.time()), token))
