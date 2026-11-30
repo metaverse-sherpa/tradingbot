@@ -156,13 +156,22 @@ const TradeSetupChart: React.FC<TradeSetupChartProps> = ({
   const candleW = Math.max(3, Math.min(11, stepX * 0.62));
   const toX = (idx: number) => padL + idx * stepX + stepX / 2;
 
-  // Determine where Entry/TP/SL zone starts
+  // Determine where Entry/TP/SL zone starts and where the dashed yellow open/pick line sits
   const openMs = openTs > 0 ? (openTs < 1e11 ? openTs * 1000 : openTs) : 0;
   let zoneStartIdx = 0;
-  if (openMs > 0) {
-    const found = effectiveCandles.findIndex((c) => c.t >= openMs);
-    if (found >= 0 && n - found >= 4) {
-      zoneStartIdx = found;
+  let openMarkerIdx: number | null = null;
+  if (openMs > 0 && n > 0) {
+    const openDay = new Date(openMs).toISOString().slice(0, 10);
+    const sameDayIdx = effectiveCandles.findIndex((c) => new Date(c.t).toISOString().slice(0, 10) === openDay);
+    if (sameDayIdx >= 0) {
+      openMarkerIdx = sameDayIdx;
+    } else if (openMs >= effectiveCandles[0].t - 86400000) {
+      const nextIdx = effectiveCandles.findIndex((c) => c.t >= openMs);
+      openMarkerIdx = nextIdx >= 0 ? nextIdx : n - 1;
+    }
+
+    if (openMarkerIdx !== null && n - openMarkerIdx >= 4) {
+      zoneStartIdx = openMarkerIdx;
     }
   }
   const zoneX = padL + zoneStartIdx * stepX;
@@ -273,6 +282,32 @@ const TradeSetupChart: React.FC<TradeSetupChartProps> = ({
             </text>
           </g>
         )}
+
+        {/* Dashed Yellow Vertical Line for Recommendation / Signal Date */}
+        {openMarkerIdx !== null && (() => {
+          const ox = toX(openMarkerIdx);
+          const labelText = fmtDate(openMs);
+          const pillW = 46;
+          const pillX = Math.max(padL, Math.min(W - padR - pillW, ox - pillW / 2));
+          return (
+            <g>
+              <line
+                x1={ox}
+                y1={padT}
+                x2={ox}
+                y2={H - padB}
+                stroke="#facc15"
+                strokeWidth="1.5"
+                strokeDasharray="4 4"
+                opacity="0.85"
+              />
+              <rect x={pillX} y={2} width={pillW} height={14} rx={4} fill="rgba(250, 204, 21, 0.18)" stroke="rgba(250, 204, 21, 0.55)" strokeWidth="0.8" />
+              <text x={pillX + pillW / 2} y={12} textAnchor="middle" fill="#fde047" fontSize="9" fontWeight="bold" fontFamily="monospace">
+                {labelText}
+              </text>
+            </g>
+          );
+        })()}
 
         {/* Candlesticks */}
         {effectiveCandles.map((c, idx) => {
