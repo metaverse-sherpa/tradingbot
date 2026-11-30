@@ -992,7 +992,8 @@ def init_db():
             "investment_goal": "TEXT",
             "last_portfolio_update": "INTEGER DEFAULT 0",
             "cash_balance": "REAL DEFAULT 0.0",
-            "last_login": "INTEGER DEFAULT 0"
+            "last_login": "INTEGER DEFAULT 0",
+            "recommendations_sort_by": "TEXT DEFAULT 'actual_pnl'"
         }
         for col_name, col_def in web_cols_additional.items():
             if col_name not in existing_web_cols_2:

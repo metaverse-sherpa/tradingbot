@@ -90,10 +90,14 @@ def settings_preferences():
     
     risk_profile = data.get("risk_profile")
     investment_goal = data.get("investment_goal")
+    recommendations_sort_by = data.get("recommendations_sort_by")
+    if recommendations_sort_by not in ("actual_pnl", "target_pnl"):
+        recommendations_sort_by = None
     
     update_web_user_preferences(
         g.user["id"], risk_pct, stock_risk_pct, custom_equity_type, custom_equity_value, hide_dollars,
-        email_notifications, email_frequency, browser_notifications, risk_profile, investment_goal
+        email_notifications, email_frequency, browser_notifications, risk_profile, investment_goal,
+        recommendations_sort_by
     )
 
     # Sync with linked Telegram account

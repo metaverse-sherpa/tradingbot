@@ -90,7 +90,7 @@ const SmallCustomSelect = ({ value, onChange, options }: { value: string, onChan
 
 const RecommendationsPage: React.FC = () => {
   const navigate = useNavigate();
-  const { user } = useAuthStore();
+  const { user, setUser } = useAuthStore();
   // US Equities only (crypto recommendations retired)
   const activeTab: 'stocks' | 'crypto' = 'stocks';
 
@@ -130,14 +130,25 @@ const RecommendationsPage: React.FC = () => {
   // Filters initialized from user preference
   const [riskProfile, setRiskProfile] = useState<string>(user?.risk_profile || 'Moderate');
   const [investmentGoal, setInvestmentGoal] = useState<string>(user?.investment_goal || 'Growth');
-  const [sortBy, setSortBy] = useState<string>('actual_pnl');
+  const [sortBy, setSortBy] = useState<string>(user?.recommendations_sort_by || 'actual_pnl');
 
   useEffect(() => {
     if (user) {
       if (user.risk_profile) setRiskProfile(user.risk_profile);
       if (user.investment_goal) setInvestmentGoal(user.investment_goal);
+      if (user.recommendations_sort_by) setSortBy(user.recommendations_sort_by);
     }
   }, [user]);
+
+  const handleSortByChange = (newSort: string) => {
+    setSortBy(newSort);
+    if (user) {
+      setUser({ ...user, recommendations_sort_by: newSort });
+    }
+    api.post('/settings/preferences', { recommendations_sort_by: newSort }).catch((err) => {
+      console.error('Failed to persist sort preference:', err);
+    });
+  };
 
   const handleDeleteRecommendation = async (id: number) => {
     if (!window.confirm("Are you sure you want to delete this recommendation record?")) return;
@@ -764,7 +775,7 @@ const RecommendationsPage: React.FC = () => {
             <div className="flex items-center gap-2">
               <SmallCustomSelect
                 value={sortBy}
-                onChange={(v) => setSortBy(v)}
+                onChange={handleSortByChange}
                 options={[
                   { value: "actual_pnl", label: "Actual PnL %" },
                   { value: "target_pnl", label: "Target PnL %" }
