@@ -784,59 +784,68 @@ const RecommendationsPage: React.FC = () => {
       {/* Stats Panel (Always visible above Active/Closed tabs) */}
       {totalRecs > 0 && activeTab === 'stocks' && (
         <div className="w-full">
-          <div className="bg-gradient-to-br from-[#141724] to-[#0f111a] border border-white/5 rounded-3xl p-6 relative overflow-hidden">
+          <div className="bg-gradient-to-br from-[#141724] to-[#0f111a] border border-white/5 rounded-2xl sm:rounded-3xl p-4 sm:p-5 relative overflow-hidden">
             <div className="absolute top-0 right-0 w-24 h-24 bg-cyan-500/5 rounded-full blur-2xl pointer-events-none"></div>
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-              <div className="flex items-center gap-2">
-                <span className="text-xl">📈</span>
-                <h3 className="text-sm font-black text-gray-300 uppercase tracking-wider">AI Pick Stats</h3>
+            <div className="flex items-center justify-between gap-2 mb-3.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-base sm:text-lg">📈</span>
+                <h3 className="text-xs sm:text-sm font-black text-gray-300 uppercase tracking-wider truncate">AI Pick Stats</h3>
               </div>
-              <span className="text-[11px] font-semibold text-gray-400 bg-white/5 border border-white/10 px-2.5 py-1 rounded-full">
-                $1,000 Start • {userRiskPct.toFixed(1)}% Risk / Trade
+              <span className="text-[10px] sm:text-[11px] font-semibold text-gray-400 bg-white/5 border border-white/10 px-2.5 py-0.5 sm:py-1 rounded-full whitespace-nowrap shrink-0">
+                <span className="sm:hidden">$1k • {userRiskPct.toFixed(1)}% Risk</span>
+                <span className="hidden sm:inline">$1,000 Start • {userRiskPct.toFixed(1)}% Risk / Trade</span>
               </span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-              <div>
-                <p className="text-gray-500 text-[10px] uppercase font-bold tracking-wider">Win Rate</p>
-                <p className={`text-xl font-black mt-1 ${winRate >= 50 ? 'text-emerald-400' : winRate > 0 ? 'text-rose-400' : 'text-gray-400'}`}>
-                  {closedCount > 0 ? `${winRate.toFixed(1)}%` : '—'}
-                </p>
-                <p className="text-[11px] text-gray-500 mt-0.5">{hits}W | {stops}L</p>
-              </div>
-              <div>
+
+            {/* Mobile: 2 Hero tiles + 3-col secondary strip | Desktop: clean 5-col row */}
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3">
+              {/* Hero 1: Theoretical PnL */}
+              <div className="bg-white/[0.03] border border-white/5 rounded-xl p-3">
                 <p className="text-gray-500 text-[10px] uppercase font-bold tracking-wider">Theoretical PnL</p>
-                <p className={`text-xl font-black mt-1 ${theoreticalRealizedPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                <p className={`text-lg sm:text-xl font-black mt-0.5 ${theoreticalRealizedPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                   {theoreticalRealizedPct >= 0 ? '+' : ''}{theoreticalRealizedPct.toFixed(2)}%
                 </p>
                 <p className="text-[11px] text-gray-500 mt-0.5">
                   {theoreticalRealizedUsd >= 0 ? '+' : '-'}${Math.abs(theoreticalRealizedUsd).toFixed(2)} realized
                 </p>
               </div>
-              <div>
-                <p className="text-gray-500 text-[10px] uppercase font-bold tracking-wider">Unrealized PnL</p>
-                <p className={`text-xl font-black mt-1 ${theoreticalUnrealizedPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                  {theoreticalUnrealizedPct >= 0 ? '+' : ''}{theoreticalUnrealizedPct.toFixed(2)}%
+
+              {/* Hero 2: Win Rate (with Wins / Losses inline) */}
+              <div className="bg-white/[0.03] border border-white/5 rounded-xl p-3">
+                <p className="text-gray-500 text-[10px] uppercase font-bold tracking-wider">Win Rate</p>
+                <p className={`text-lg sm:text-xl font-black mt-0.5 ${winRate >= 50 ? 'text-emerald-400' : winRate > 0 ? 'text-rose-400' : 'text-gray-400'}`}>
+                  {closedCount > 0 ? `${winRate.toFixed(1)}%` : '—'}
                 </p>
-                <p className="text-[11px] text-gray-500 mt-0.5">{activeRecs.length} active</p>
-              </div>
-              <div>
-                <p className="text-gray-500 text-[10px] uppercase font-bold tracking-wider">Total Recs</p>
-                <p className="text-xl font-black text-white mt-1">{totalRecs}</p>
-                <p className="text-[11px] text-gray-500 mt-0.5">{closedCount} closed</p>
-              </div>
-              <div>
-                <p className="text-gray-500 text-[10px] uppercase font-bold tracking-wider">Wins / Losses</p>
-                <p className="text-xl font-black mt-1">
-                  <span className="text-emerald-400">{hits}</span>
+                <p className="text-[11px] mt-0.5 font-semibold">
+                  <span className="text-emerald-400">{hits}W</span>
                   <span className="text-gray-600 mx-1">/</span>
-                  <span className="text-rose-400">{stops}</span>
+                  <span className="text-rose-400">{stops}L</span>
                 </p>
               </div>
-              <div>
-                <p className="text-gray-500 text-[10px] uppercase font-bold tracking-wider">Avg Duration</p>
-                <p className="text-xl font-black text-cyan-400 mt-1">
-                  {closedCount > 0 ? `${avgDays.toFixed(1)}d` : '—'}
-                </p>
+
+              {/* Secondary 3 stats: 3 columns on mobile (col-span-2 -> inner 3-col), seamlessly 3 cols on lg */}
+              <div className="col-span-2 lg:col-span-3 grid grid-cols-3 gap-2.5 sm:gap-3">
+                <div className="bg-white/[0.02] border border-white/5 rounded-xl p-2.5 sm:p-3">
+                  <p className="text-gray-500 text-[9px] sm:text-[10px] uppercase font-bold tracking-wider">Unrealized</p>
+                  <p className={`text-base sm:text-xl font-black mt-0.5 ${theoreticalUnrealizedPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {theoreticalUnrealizedPct >= 0 ? '+' : ''}{theoreticalUnrealizedPct.toFixed(2)}%
+                  </p>
+                  <p className="text-[10px] sm:text-[11px] text-gray-500 mt-0.5">{activeRecs.length} active</p>
+                </div>
+
+                <div className="bg-white/[0.02] border border-white/5 rounded-xl p-2.5 sm:p-3">
+                  <p className="text-gray-500 text-[9px] sm:text-[10px] uppercase font-bold tracking-wider">Total Recs</p>
+                  <p className="text-base sm:text-xl font-black text-white mt-0.5">{totalRecs}</p>
+                  <p className="text-[10px] sm:text-[11px] text-gray-500 mt-0.5">{closedCount} closed</p>
+                </div>
+
+                <div className="bg-white/[0.02] border border-white/5 rounded-xl p-2.5 sm:p-3">
+                  <p className="text-gray-500 text-[9px] sm:text-[10px] uppercase font-bold tracking-wider">Avg Hold</p>
+                  <p className="text-base sm:text-xl font-black text-cyan-400 mt-0.5">
+                    {closedCount > 0 ? `${avgDays.toFixed(1)}d` : '—'}
+                  </p>
+                  <p className="text-[10px] sm:text-[11px] text-gray-500 mt-0.5">duration</p>
+                </div>
               </div>
             </div>
           </div>
