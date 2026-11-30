@@ -67,8 +67,8 @@ const SmallCustomSelect = ({ value, onChange, options }: { value: string, onChan
       {open && createPortal(
         <div
           ref={menuRef}
-          style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, width: menuPos.width }}
-          className="z-[9999] bg-[#1f2028] border border-white/10 rounded-xl shadow-2xl overflow-y-auto max-h-48"
+          style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, width: menuPos.width, zIndex: 9999 }}
+          className="bg-[#1f2028] border border-white/10 rounded-xl shadow-2xl overflow-y-auto max-h-48"
         >
           {options.map((opt) => (
             <button
