@@ -94,14 +94,16 @@ async def alpaca_fractional_monitor_engine(application):
                 
             async with aiohttp.ClientSession() as session:
                 for chat_id, user_trades in trades_by_user.items():
-                    user = database.get_user(chat_id)
+                    user = database.get_user(chat_id) if chat_id is not None else None
+                    is_web_fallback = False
                     if not user or not user.get('alpaca_api_key'):
                         # Fallback to WebUsers if opened via web-only account
-                        web_uid = user_trades[0].get('web_user_id') or (int(chat_id) - 1000000000 if int(chat_id) >= 1000000000 else None)
+                        web_uid = user_trades[0].get('web_user_id') or (int(chat_id) - 1000000000 if chat_id is not None and int(chat_id) >= 1000000000 else None)
                         if web_uid:
                             try:
                                 from web_api.db_web import get_web_user_by_id
                                 user = get_web_user_by_id(web_uid)
+                                is_web_fallback = True
                             except Exception:
                                 pass
                     if not user or not user.get('alpaca_api_key'):
@@ -236,7 +238,14 @@ async def alpaca_fractional_monitor_engine(application):
                                         f"• Approximate Exit Price: `${close_price:.2f}`\n"
                                         f"• Estimated Trade PnL: *{pnl_pct:+.2f}%* (${pnl_raw:+.2f})\n"
                                     )
-                                    await application.bot.send_message(chat_id=chat_id, text=msg, parse_mode="Markdown")
+                                    tg_chat_id = user.get('telegram_chat_id') if is_web_fallback else chat_id
+                                    if tg_chat_id:
+                                        try:
+                                            await application.bot.send_message(chat_id=tg_chat_id, text=msg, parse_mode="Markdown")
+                                        except Exception as tg_err:
+                                            logger.warning(f"Trade {sym} closed cleanly, but Telegram notification failed for chat_id {tg_chat_id}: {tg_err}")
+                                    else:
+                                        logger.info(f"Trade {sym} closed cleanly for web-only user (no linked Telegram chat_id).")
                                 except Exception as e:
                                     logger.error(f"Failed to close fractional trade {sym} for {chat_id}: {e}")
                                     from utils_error import send_telegram_alert
