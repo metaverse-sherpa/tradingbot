@@ -9,6 +9,7 @@ from web_api.seo_content import (
     BRAND_NAME,
     FOUNDER_NAME,
     OG_IMAGE_URL,
+    INDEXNOW_KEY,
     PUBLIC_ROUTES,
     GUIDES,
     get_guide_by_slug,
@@ -345,6 +346,14 @@ def web_manifest():
     }
     resp = make_response(json.dumps(payload, indent=2), 200)
     resp.headers["Content-Type"] = "application/manifest+json; charset=utf-8"
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
+@seo_bp.route(f"/{INDEXNOW_KEY}.txt", methods=["GET", "HEAD"])
+def indexnow_key_txt():
+    resp = make_response(f"{INDEXNOW_KEY}\n", 200)
+    resp.headers["Content-Type"] = "text/plain; charset=utf-8"
     resp.headers["Cache-Control"] = "public, max-age=86400"
     return resp
 
