@@ -3,48 +3,73 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="canonical" href="https://bot.metaversesherpa.io/" />
+    <link rel="ard" href="/.well-known/ard.json" type="application/json" />
+    <link rel="ai-catalog" href="/.well-known/ai-catalog.json" type="application/json" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    
+    <meta name="theme-color" content="#0f131f" />
+
     <!-- Preconnect to external resources -->
     <link rel="preconnect" href="https://www.googletagmanager.com" />
 
-    <title>Metaverse Sherpa | Institutional-Grade AI Trading</title>
-    
+    <title>Automated Stock Trading Bot for US Equities | Metaverse Sherpa</title>
+
     <!-- Primary Meta Tags -->
-    <meta name="description" content="Unlock 24/7 autonomous trade execution and AI-powered portfolio audits. Algorithmic trading strategies for crypto and equities." />
+    <meta name="description" content="Institutional-grade automated stock trading bot for US equities via Alpaca Securities. Systematic pullback strategies, built-in risk management, and AI portfolio audits." />
 
     <!-- Open Graph / Facebook -->
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://tradingbot.metaversesherpa.io/" />
-    <meta property="og:title" content="Metaverse Sherpa | Institutional-Grade AI Trading" />
-    <meta property="og:description" content="Unlock 24/7 autonomous trade execution and AI-powered portfolio audits. Algorithmic trading strategies for crypto and equities." />
-    <meta property="og:image" content="https://tradingbot.metaversesherpa.io/architecture_infographic.png" />
+    <meta property="og:url" content="https://bot.metaversesherpa.io/" />
+    <meta property="og:title" content="Automated Stock Trading Bot for US Equities | Metaverse Sherpa" />
+    <meta property="og:description" content="Systematic US equities pullback trading bot via Alpaca Securities with built-in risk management and Gemini AI portfolio audits." />
+    <meta property="og:image" content="https://bot.metaversesherpa.io/architecture_infographic.webp" />
 
     <!-- Twitter -->
-    <meta property="twitter:card" content="summary_large_image" />
-    <meta property="twitter:url" content="https://tradingbot.metaversesherpa.io/" />
-    <meta property="twitter:title" content="Metaverse Sherpa | Institutional-Grade AI Trading" />
-    <meta property="twitter:description" content="Unlock 24/7 autonomous trade execution and AI-powered portfolio audits. Algorithmic trading strategies for crypto and equities." />
-    <meta property="twitter:image" content="https://tradingbot.metaversesherpa.io/architecture_infographic.png" />
-    <!-- Google Tag Manager (Delayed) -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:url" content="https://bot.metaversesherpa.io/" />
+    <meta name="twitter:title" content="Automated Stock Trading Bot for US Equities | Metaverse Sherpa" />
+    <meta name="twitter:description" content="Systematic US equities pullback trading bot via Alpaca Securities with built-in risk management and Gemini AI portfolio audits." />
+    <meta name="twitter:image" content="https://bot.metaversesherpa.io/architecture_infographic.webp" />
+
+    <!-- Google Consent Mode v2 Defaults + GTM (Excluded on localhost & admin/logs) -->
     <script>
-      window.addEventListener('load', function() {
-        setTimeout(function() {
-          (function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
-          new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
-          j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
-          'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
-          })(window,document,'script','dataLayer','GTM-MB9BCQSV');
-        }, 1000);
-      });
+      (function() {
+        var host = window.location.hostname;
+        var path = window.location.pathname || '';
+        if (host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local') || path.indexOf('/admin') === 0 || path.indexOf('/logs') === 0) {
+          return;
+        }
+        window.dataLayer = window.dataLayer || [];
+        function gtag(){window.dataLayer.push(arguments);}
+        window.gtag = gtag;
+
+        var savedMatch = document.cookie.match(/(?:^|; )ms_analytics_consent=([^;]*)/);
+        var savedConsent = savedMatch ? decodeURIComponent(savedMatch[1]) : 'denied';
+        var analyticsStorage = savedConsent === 'granted' ? 'granted' : 'denied';
+
+        gtag('consent', 'default', {
+          analytics_storage: analyticsStorage,
+          ad_storage: 'denied',
+          ad_user_data: 'denied',
+          ad_personalization: 'denied',
+          wait_for_update: 500
+        });
+
+        window.addEventListener('load', function() {
+          setTimeout(function() {
+            (function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+            new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+            j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+            'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+            })(window,document,'script','dataLayer','GTM-MB9BCQSV');
+          }, 800);
+        });
+      })();
     </script>
-    <!-- End Google Tag Manager -->
+    <!-- End Google Consent Mode v2 + GTM -->
   </head>
   <body>
-    <!-- Google Tag Manager (noscript) -->
-    <noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-MB9BCQSV"
-    height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
-    <!-- End Google Tag Manager (noscript) -->
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

@@ -1,4 +1,6 @@
 import { useNavigate } from 'react-router-dom';
+import { useRouteMeta } from '../hooks/useRouteMeta';
+import { trackEvent } from '../lib/analytics';
 
 const ArrowRightIcon = ({ size = 20, className = '' }) => (
   <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
@@ -49,11 +51,18 @@ const SparklesIcon = ({ size = 24, className = '' }) => (
 const LandingPage: React.FC = () => {
   const navigate = useNavigate();
 
+  useRouteMeta({
+    title: 'Automated Stock Trading Bot for US Equities | Metaverse Sherpa',
+    description:
+      'Institutional-grade automated stock trading bot for US equities via Alpaca Securities. Systematic pullback strategies, built-in risk management, and AI portfolio audits.',
+    path: '/',
+  });
+
   const orgSchemaData = {
     "@context": "https://schema.org",
     "@type": "Organization",
     "name": "Metaverse Sherpa",
-    "url": "https://tradingbot.metaversesherpa.io",
+    "url": "https://bot.metaversesherpa.io",
     "sameAs": [
       "https://x.com/metaversesherpa",
       "https://github.com/metaversesherpa"
@@ -81,13 +90,19 @@ const LandingPage: React.FC = () => {
 
       <div className="flex flex-col sm:flex-row gap-3 md:gap-4 w-full sm:w-auto">
         <button 
-          onClick={() => navigate('/dashboard')}
+          onClick={() => {
+            trackEvent('cta_click', { cta_name: 'landing_enter_app' });
+            navigate('/dashboard');
+          }}
           className="w-full sm:w-auto bg-[#3cd7ff] hover:bg-white text-black px-6 py-3 md:px-8 md:py-4 rounded-xl font-bold text-sm md:text-lg shadow-[0_0_20px_rgba(60,215,255,0.4)] transition-all flex justify-center items-center gap-2 uppercase tracking-wider"
         >
           Enter App <ArrowRightIcon size={20} />
         </button>
         <button 
-          onClick={() => navigate('/strategies')}
+          onClick={() => {
+            trackEvent('cta_click', { cta_name: 'landing_view_strategies' });
+            navigate('/strategies');
+          }}
           className="w-full sm:w-auto bg-transparent border-2 border-[#3cd7ff] text-[#3cd7ff] hover:bg-[#3cd7ff]/10 px-6 py-3 md:px-8 md:py-4 rounded-xl font-bold text-sm md:text-lg transition-all uppercase tracking-wider flex justify-center items-center"
         >
           View Strategies

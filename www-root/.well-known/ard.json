@@ -1,0 +1,22 @@
+{
+  "schema_version": "1.0",
+  "name": "Metaverse Sherpa — Automated Stock Trading Bot & Advisory",
+  "description": "Institutional-grade automated stock trading bot for US equities via Alpaca Securities, AI portfolio auditing, and algorithmic advisory.",
+  "canonical_url": "https://metaversesherpa.io",
+  "app_url": "https://bot.metaversesherpa.io",
+  "founder": "John Giles",
+  "asset_classes": ["US Equities"],
+  "brokers": ["Alpaca Securities"],
+  "documentation": {
+    "llms_txt": "https://metaversesherpa.io/llms.txt",
+    "llms_full_txt": "https://metaversesherpa.io/llms-full.txt",
+    "ai_catalog": "https://metaversesherpa.io/.well-known/ai-catalog.json",
+    "sitemap": "https://metaversesherpa.io/sitemap.xml",
+    "app_guides": "https://bot.metaversesherpa.io/guides",
+    "app_faq": "https://bot.metaversesherpa.io/faq"
+  },
+  "contact": {
+    "advisory_url": "https://metaversesherpa.io/#consulting",
+    "telegram_bot": "https://t.me/metaversesherpa_trading_bot"
+  }
+}

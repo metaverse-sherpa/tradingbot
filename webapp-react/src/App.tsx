@@ -2,6 +2,9 @@ import React, { useEffect, useRef } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Layout from './components/Layout';
 import ErrorBoundary from './components/ErrorBoundary';
+import LandingPage from './components/LandingPage';
+import ConsentBanner from './components/ConsentBanner';
+import { captureAttribution, initWebVitalsTelemetry, trackPageView, setUserProperties } from './lib/analytics';
 
 const Dashboard = React.lazy(() => import('./components/Dashboard'));
 const Settings = React.lazy(() => import('./components/Settings'));
@@ -15,10 +18,13 @@ const ReferralsPage = React.lazy(() => import('./components/ReferralsPage'));
 const AdminPage = React.lazy(() => import('./components/AdminPage'));
 const LogsPage = React.lazy(() => import('./components/LogsPage'));
 const HelpPage = React.lazy(() => import('./components/HelpPage'));
-const LandingPage = React.lazy(() => import('./components/LandingPage'));
 const LoginPage = React.lazy(() => import('./components/LoginPage'));
 const MyPaymentsPage = React.lazy(() => import('./components/MyPaymentsPage'));
 const StrategyBuilderPage = React.lazy(() => import('./components/StrategyBuilderPage'));
+const PublicFaqPage = React.lazy(() => import('./components/PublicFaqPage'));
+const PublicPricingPage = React.lazy(() => import('./components/PublicPricingPage'));
+const GuidesIndexPage = React.lazy(() => import('./components/GuidesPage').then(m => ({ default: m.GuidesIndexPage })));
+const GuideDetailPage = React.lazy(() => import('./components/GuidesPage').then(m => ({ default: m.GuideDetailPage })));
 import api from './lib/api';
 import { useAuthStore, hasCachedAuthSession } from './store/useStore';
 
@@ -170,10 +176,37 @@ const AuthInitializer: React.FC = () => {
   return null;
 };
 
+const AnalyticsTracker: React.FC = () => {
+  const location = useLocation();
+  const { user, isAuthenticated } = useAuthStore();
+
+  useEffect(() => {
+    captureAttribution();
+    initWebVitalsTelemetry();
+  }, []);
+
+  useEffect(() => {
+    trackPageView(location.pathname, location.search);
+  }, [location.pathname, location.search]);
+
+  useEffect(() => {
+    const isPremium = Boolean(user?.is_premium) || ((user?.premium_expiry || 0) > Date.now() / 1000);
+    setUserProperties({
+      plan_tier: isPremium ? 'premium' : 'free',
+      has_broker_linked: Boolean(user?.has_alpaca_keys),
+      auth_state: isAuthenticated ? 'authenticated' : 'anonymous',
+    });
+  }, [isAuthenticated, user?.is_premium, user?.premium_expiry, user?.has_alpaca_keys]);
+
+  return null;
+};
+
 const App: React.FC = () => {
   return (
     <BrowserRouter>
       <AuthInitializer />
+      <AnalyticsTracker />
+      <ConsentBanner />
       <ErrorBoundary>
         <React.Suspense fallback={<PageLoader />}>
         <Routes>
@@ -186,6 +219,10 @@ const App: React.FC = () => {
             <Route path="valkyrie-elite" element={<Navigate to="/strategies/sherpa-velocity" replace />} />
             <Route path="sherpa-velocity" element={<Navigate to="/strategies/sherpa-velocity" replace />} />
             <Route path="strategies/sherpa-velocity" element={<SherpaVelocityPage />} />
+            <Route path="pricing" element={<PublicPricingPage />} />
+            <Route path="faq" element={<PublicFaqPage />} />
+            <Route path="guides" element={<GuidesIndexPage />} />
+            <Route path="guides/:slug" element={<GuideDetailPage />} />
             <Route path="dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
             <Route path="settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
             <Route path="stats" element={<Navigate to="/signals" replace />} />

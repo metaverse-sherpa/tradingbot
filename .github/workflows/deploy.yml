@@ -26,6 +26,9 @@ jobs:
               - 'web_api/**'
               - '*.py'
               - 'requirements.txt'
+            nginx:
+              - 'docs/update_nginx_live.txt'
+              - 'docs/metaversesherpa.io.nginx'
 
       - name: Setup Node.js
         if: steps.filter.outputs.frontend == 'true'
@@ -96,6 +99,17 @@ jobs:
               echo "🔄 Restarting backend services..."
               sudo systemctl restart webapi
               sudo systemctl restart tradingbot
+            fi
+
+            if [ "${{ steps.filter.outputs.nginx }}" == "true" ]; then
+              echo "🌐 Syncing and validating Nginx configurations..."
+              sudo cp /home/gilesasp/tradingbot/docs/update_nginx_live.txt /etc/nginx/sites-available/bot.metaversesherpa.io
+              sudo ln -sf /etc/nginx/sites-available/bot.metaversesherpa.io /etc/nginx/sites-enabled/bot.metaversesherpa.io
+              if [ -f /etc/letsencrypt/live/metaversesherpa.io/fullchain.pem ]; then
+                sudo cp /home/gilesasp/tradingbot/docs/metaversesherpa.io.nginx /etc/nginx/sites-available/metaversesherpa.io
+                sudo ln -sf /etc/nginx/sites-available/metaversesherpa.io /etc/nginx/sites-enabled/metaversesherpa.io
+              fi
+              sudo nginx -t && sudo systemctl reload nginx
             fi
             
             echo "✅ Deployment Successful."

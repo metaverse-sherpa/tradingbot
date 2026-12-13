@@ -81,17 +81,26 @@ const ParticlesBackground: React.FC = () => {
       }
     };
 
-    init();
-    if (shouldAnimate) {
-      animate();
-    } else {
-      // Draw static particles once
-      for (let i = 0; i < particlesArray.length; i++) {
-        particlesArray[i].draw();
+    let startTimer: ReturnType<typeof setTimeout> | null = null;
+    const startParticles = () => {
+      init();
+      if (shouldAnimate) {
+        animate();
+      } else {
+        for (let i = 0; i < particlesArray.length; i++) {
+          particlesArray[i].draw();
+        }
       }
+    };
+
+    if ('requestIdleCallback' in window) {
+      (window as any).requestIdleCallback(startParticles, { timeout: 2000 });
+    } else {
+      startTimer = setTimeout(startParticles, 1200);
     }
 
     return () => {
+      if (startTimer) clearTimeout(startTimer);
       window.removeEventListener('resize', handleResize);
       cancelAnimationFrame(animationFrameId);
     };
