@@ -1,5 +1,6 @@
 import os
 import re
+import sys
 import sqlite3
 from contextlib import contextmanager
 from dotenv import load_dotenv
@@ -25,10 +26,10 @@ def _ensure_pg_pool():
     try:
         import psycopg2
         from psycopg2 import pool
-        # Right-sized for e2-micro (2 Gunicorn workers x 4 threads)
+        # Right-sized for e2-micro (1 Gunicorn worker x 6 threads)
         pg_pool = psycopg2.pool.ThreadedConnectionPool(
             minconn=1,
-            maxconn=10,
+            maxconn=6,
             dsn=DATABASE_URL,
             keepalives=1,
             keepalives_idle=30,
@@ -37,15 +38,16 @@ def _ensure_pg_pool():
         )
         _pg_pool_pid = pid
         _CONN_LAST_USED.clear()
-        try:
-            from psycopg2.extensions import register_adapter, AsIs
-            import numpy as np
-            register_adapter(np.float64, lambda val: AsIs(val))
-            register_adapter(np.float32, lambda val: AsIs(val))
-            register_adapter(np.int64, lambda val: AsIs(val))
-            register_adapter(np.int32, lambda val: AsIs(val))
-        except Exception:
-            pass
+        if "numpy" in sys.modules:
+            try:
+                from psycopg2.extensions import register_adapter, AsIs
+                import numpy as np
+                register_adapter(np.float64, lambda val: AsIs(val))
+                register_adapter(np.float32, lambda val: AsIs(val))
+                register_adapter(np.int64, lambda val: AsIs(val))
+                register_adapter(np.int32, lambda val: AsIs(val))
+            except Exception:
+                pass
         return pg_pool
     except ImportError:
         print("Database Adapter Error: psycopg2 is not installed. Please install psycopg2-binary.")
@@ -126,10 +128,10 @@ def translate_query(sql):
 def sanitize_params(params):
     if params is None:
         return None
-    try:
+    if "numpy" in sys.modules:
         import numpy as np
         has_numpy = True
-    except ImportError:
+    else:
         has_numpy = False
 
     def convert_val(v):
@@ -346,8 +348,8 @@ def init_sa_engine(sqlite_db_path):
         
         sa_engine = create_engine(
             db_url,
-            pool_size=6,
-            max_overflow=4,
+            pool_size=2,
+            max_overflow=2,
             pool_pre_ping=True
         )
     else:

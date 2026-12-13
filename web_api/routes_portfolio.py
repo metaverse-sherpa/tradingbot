@@ -10,7 +10,10 @@ _HTTP_ADAPTER = HTTPAdapter(pool_connections=10, pool_maxsize=20)
 _HTTP_SESSION.mount("https://", _HTTP_ADAPTER)
 _HTTP_SESSION.mount("http://", _HTTP_ADAPTER)
 _PRICE_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=4)
-import yfinance as yf
+
+def _get_yf():
+    import yfinance as yf
+    return yf
 from flask import Blueprint, request, jsonify, g
 from datetime import datetime
 import collections
@@ -54,7 +57,7 @@ def _get_spy_benchmark_return(hold_days):
     closes = _SPY_BENCHMARK_CACHE.get("closes") or []
     if not closes or (now_ts - _SPY_BENCHMARK_CACHE.get("ts", 0) >= _SPY_BENCHMARK_TTL):
         try:
-            hist = yf.Ticker("SPY").history(period="2y", interval="1d")
+            hist = _get_yf().Ticker("SPY").history(period="2y", interval="1d")
             if hist is not None and not hist.empty and "Close" in hist.columns:
                 closes = [float(x) for x in hist["Close"].dropna().tolist()]
                 _SPY_BENCHMARK_CACHE["closes"] = closes
@@ -253,7 +256,7 @@ def _compute_correlation_clusters(positions):
     alloc_map = {p["symbol"].strip().upper(): float(p.get("allocation_pct") or 0.0) for p in stock_pos}
     clusters = []
     try:
-        df = yf.download(syms, period="3mo", interval="1d", auto_adjust=True, threads=True, progress=False)
+        df = _get_yf().download(syms, period="3mo", interval="1d", auto_adjust=True, threads=True, progress=False)
         if df is None or df.empty:
             return []
         closes = df["Close"] if "Close" in df else df
@@ -294,7 +297,7 @@ def _enrich_candidate_fundamentals(symbols):
     if to_fetch:
         def fetch_one(sym):
             try:
-                t_obj = yf.Ticker(sym)
+                t_obj = _get_yf().Ticker(sym)
                 info = t_obj.info or {}
                 days_to_earnings = _extract_days_to_earnings(t_obj)
                 raw_div = info.get("dividendYield")
@@ -348,7 +351,7 @@ def _refresh_market_data_cache():
         new_stocks = {}
 
         try:
-            stock_df = yf.download(
+            stock_df = _get_yf().download(
                 STOCK_WATCHLIST,
                 period="1y",
                 interval="1d",
@@ -418,7 +421,7 @@ def _get_speculative_market_data():
     symbols = _fetch_speculative_stock_symbols()
     new_stocks = {}
     try:
-        stock_df = yf.download(symbols, period="1y", interval="1d", group_by="ticker", auto_adjust=True, threads=True, progress=False)
+        stock_df = _get_yf().download(symbols, period="1y", interval="1d", group_by="ticker", auto_adjust=True, threads=True, progress=False)
         for sym in symbols:
             try:
                 df = stock_df if len(symbols) == 1 else stock_df[sym]
@@ -1611,7 +1614,7 @@ def analyze_portfolio():
                 days_to_earnings = cached.get("days_to_earnings")
             else:
                 try:
-                    t_obj = yf.Ticker(sym)
+                    t_obj = _get_yf().Ticker(sym)
                     info = t_obj.info or {}
                     days_to_earnings = _extract_days_to_earnings(t_obj)
                     analyst_target = info.get('targetMeanPrice')
@@ -2368,7 +2371,7 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
                 entry_price = float(cand_metrics.get("price") or 0.0)
                 if entry_price <= 0.0:
                     try:
-                        entry_price = float(yf.Ticker(sym).fast_info.get("lastPrice", 0.0))
+                        entry_price = float(_get_yf().Ticker(sym).fast_info.get("lastPrice", 0.0))
                     except Exception:
                         entry_price = 0.0
                 if entry_price <= 0.0:
@@ -2624,7 +2627,7 @@ def _get_portfolio_news_data(user_id, override_positions=None):
             yf_symbol = f"{sym}-USD" if cat == 'crypto' else sym
             items = []
             try:
-                ticker = yf.Ticker(yf_symbol)
+                ticker = _get_yf().Ticker(yf_symbol)
                 ticker_news = ticker.news or []
                 count = 0
                 for item in ticker_news:

@@ -2,14 +2,17 @@ import sqlite3
 import os
 import time
 import asyncio
-import ccxt.async_support as ccxt
-import ccxt as ccxt_sync
+import threading
 from cryptography.fernet import Fernet
 from dotenv import load_dotenv
 
-# Disable fetchCurrencies globally in CCXT to prevent the library from querying private wallet endpoints
-# (such as wallets/v1/capital/config/getall on BingX) which require Account Transfer/Wallet permissions.
-# This allows balance syncing and trading to succeed using only Read and Futures permissions.
+# Lazy-loaded CCXT handles (avoids ~150-200 MB RAM overhead in webapi processes that only use Alpaca)
+ccxt = None
+ccxt_sync = None
+CoinbaseWrapper = None
+CoinbaseWrapperSync = None
+_CCXT_INIT_LOCK = threading.Lock()
+_CCXT_INITIALIZED = False
 
 # Force IPv4 globally for all python socket connections
 # This prevents both aiohttp and requests (used by CCXT) from routing traffic over IPv6,
@@ -20,24 +23,6 @@ _orig_getaddrinfo = socket.getaddrinfo
 def _patched_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
     return _orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
 socket.getaddrinfo = _patched_getaddrinfo
-
-try:
-    _original_async_init = ccxt.Exchange.__init__
-    def _new_async_init(self, *args, **kwargs):
-        _original_async_init(self, *args, **kwargs)
-        self.has['fetchCurrencies'] = False
-    ccxt.Exchange.__init__ = _new_async_init
-except Exception as patch_err:
-    pass
-
-try:
-    _original_sync_init = ccxt_sync.Exchange.__init__
-    def _new_sync_init(self, *args, **kwargs):
-        _original_sync_init(self, *args, **kwargs)
-        self.has['fetchCurrencies'] = False
-    ccxt_sync.Exchange.__init__ = _new_sync_init
-except Exception as patch_err:
-    pass
 
 env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
 load_dotenv(env_path)
@@ -66,217 +51,241 @@ def db_session():
     with db_session_adapter(DB_PATH, sqlite_timeout=30.0) as session:
         yield session
 
-class CoinbaseWrapper(ccxt.coinbase):
-    async def fetch_balance(self, params={}):
-        balance = await super().fetch_balance(params)
+def _ensure_ccxt_loaded():
+    global ccxt, ccxt_sync, CoinbaseWrapper, CoinbaseWrapperSync, _CCXT_INITIALIZED
+    if _CCXT_INITIALIZED:
+        return
+    with _CCXT_INIT_LOCK:
+        if _CCXT_INITIALIZED:
+            return
+        import ccxt.async_support as _ccxt_async
+        import ccxt as _ccxt_sync
+
         try:
-            method = None
-            if hasattr(self, 'v3_private_get_brokerage_cfm_balance_summary'):
-                method = self.v3_private_get_brokerage_cfm_balance_summary
-            elif hasattr(self, 'v3PrivateGetBrokerageCfmBalanceSummary'):
-                method = self.v3PrivateGetBrokerageCfmBalanceSummary
-            if method:
-                cfm_summary = await method()
-                if cfm_summary and 'balance_summary' in cfm_summary:
-                    summary = cfm_summary['balance_summary']
-                    cfm_bal_info = summary.get('cfm_usd_balance', {})
-                    cfm_usd = float(cfm_bal_info.get('value') or 0.0)
-                    
-                    if 'USD' not in balance:
-                        balance['USD'] = {'free': 0.0, 'used': 0.0, 'total': 0.0}
-                    balance['USD']['free'] = balance['USD'].get('free', 0.0) + cfm_usd
-                    balance['USD']['total'] = balance['USD'].get('total', 0.0) + cfm_usd
-                    
-                    if 'total' in balance:
-                        balance['total']['USD'] = balance['total'].get('USD', 0.0) + cfm_usd
-                    if 'free' in balance:
-                        balance['free']['USD'] = balance['free'].get('USD', 0.0) + cfm_usd
+            _original_async_init = _ccxt_async.Exchange.__init__
+            def _new_async_init(self, *args, **kwargs):
+                _original_async_init(self, *args, **kwargs)
+                self.has['fetchCurrencies'] = False
+            _ccxt_async.Exchange.__init__ = _new_async_init
         except Exception:
             pass
-        return balance
-
-    async def fetch_positions(self, symbols=None, params={}):
-        positions = []
-        if not self.options.get('portfolio') and not self.options.get('retail_portfolio_id'):
-            try:
-                portfolios = await self.fetch_portfolios()
-                if portfolios:
-                    self.options['portfolio'] = portfolios[0]['id']
-                    self.options['retail_portfolio_id'] = portfolios[0]['id']
-            except Exception:
-                pass
-        if self.options.get('portfolio') and 'retail_portfolio_id' not in params and 'portfolio_uuid' not in params:
-            params = self.extend({'retail_portfolio_id': self.options['portfolio']}, params)
 
         try:
-            positions = await super().fetch_positions(symbols, params)
-        except Exception:
-            positions = []
-
-        if not positions:
-            if not getattr(self, 'markets', None):
-                try:
-                    await self.load_markets()
-                except Exception:
-                    pass
-            try:
-                cfm_func = getattr(self, 'v3_private_get_brokerage_cfm_positions', None) or getattr(self, 'v3PrivateGetBrokerageCfmPositions', None)
-                if cfm_func:
-                    res = await cfm_func()
-                    pos_list = res.get('positions') or res.get('cfm_positions') or res.get('data') or []
-                    for item in pos_list:
-                        num_contracts = float(item.get('number_of_contracts') or item.get('contracts') or item.get('amount') or 0.0)
-                        if num_contracts != 0:
-                            prod_id = item.get('product_id') or item.get('symbol') or ''
-                            # Resolve the raw market ID (e.g. "ADP-20DEC30-CDE") to the canonical CCXT symbol (e.g. "ADA/USD:USD-301220")
-                            canonical_symbol = prod_id.replace('-', '/')
-                            if hasattr(self, 'markets_by_id') and self.markets_by_id and prod_id in self.markets_by_id:
-                                market_obj = self.markets_by_id[prod_id]
-                                if isinstance(market_obj, list) and len(market_obj) > 0:
-                                    market_obj = market_obj[0]
-                                if isinstance(market_obj, dict):
-                                    canonical_symbol = market_obj.get('symbol', canonical_symbol)
-                            entry = float(item.get('avg_entry_price') or item.get('entry_price') or 0.0)
-                            mark = float(item.get('current_price') or item.get('mark_price') or entry)
-                            pnl = float(item.get('unrealized_pnl') or item.get('unrealized_pl') or 0.0)
-                            side = str(item.get('side') or 'LONG').upper()
-                            positions.append({
-                                'id': f"cb-{prod_id}",
-                                'symbol': canonical_symbol,
-                                'contracts': num_contracts,
-                                'contractSize': 1.0,
-                                'unrealizedPnl': pnl,
-                                'entryPrice': entry,
-                                'markPrice': mark,
-                                'side': side,
-                                'info': item
-                            })
-            except Exception:
-                pass
-        return positions
-
-    async def create_order(self, symbol, type, side, amount, price=None, params={}):
-        if not self.options.get('portfolio') and not self.options.get('retail_portfolio_id'):
-            try:
-                portfolios = await self.fetch_portfolios()
-                if portfolios:
-                    self.options['portfolio'] = portfolios[0]['id']
-                    self.options['retail_portfolio_id'] = portfolios[0]['id']
-            except Exception:
-                pass
-        if self.options.get('portfolio') and 'retail_portfolio_id' not in params:
-            params = self.extend({'retail_portfolio_id': self.options['portfolio']}, params)
-        return await super().create_order(symbol, type, side, amount, price, params)
-
-
-class CoinbaseWrapperSync(ccxt_sync.coinbase):
-    def fetch_balance(self, params={}):
-        balance = super().fetch_balance(params)
-        try:
-            method = None
-            if hasattr(self, 'v3_private_get_brokerage_cfm_balance_summary'):
-                method = self.v3_private_get_brokerage_cfm_balance_summary
-            elif hasattr(self, 'v3PrivateGetBrokerageCfmBalanceSummary'):
-                method = self.v3PrivateGetBrokerageCfmBalanceSummary
-            if method:
-                cfm_summary = method()
-                if cfm_summary and 'balance_summary' in cfm_summary:
-                    summary = cfm_summary['balance_summary']
-                    cfm_bal_info = summary.get('cfm_usd_balance', {})
-                    cfm_usd = float(cfm_bal_info.get('value') or 0.0)
-                    
-                    if 'USD' not in balance:
-                        balance['USD'] = {'free': 0.0, 'used': 0.0, 'total': 0.0}
-                    balance['USD']['free'] = balance['USD'].get('free', 0.0) + cfm_usd
-                    balance['USD']['total'] = balance['USD'].get('total', 0.0) + cfm_usd
-                    
-                    if 'total' in balance:
-                        balance['total']['USD'] = balance['total'].get('USD', 0.0) + cfm_usd
-                    if 'free' in balance:
-                        balance['free']['USD'] = balance['free'].get('USD', 0.0) + cfm_usd
+            _original_sync_init = _ccxt_sync.Exchange.__init__
+            def _new_sync_init(self, *args, **kwargs):
+                _original_sync_init(self, *args, **kwargs)
+                self.has['fetchCurrencies'] = False
+            _ccxt_sync.Exchange.__init__ = _new_sync_init
         except Exception:
             pass
-        return balance
 
-    def fetch_positions(self, symbols=None, params={}):
-        positions = []
-        if not self.options.get('portfolio') and not self.options.get('retail_portfolio_id'):
-            try:
-                portfolios = self.fetch_portfolios()
-                if portfolios:
-                    self.options['portfolio'] = portfolios[0]['id']
-                    self.options['retail_portfolio_id'] = portfolios[0]['id']
-            except Exception:
-                pass
-        if self.options.get('portfolio') and 'retail_portfolio_id' not in params and 'portfolio_uuid' not in params:
-            params = self.extend({'retail_portfolio_id': self.options['portfolio']}, params)
-
-        try:
-            positions = super().fetch_positions(symbols, params)
-        except Exception:
-            positions = []
-
-        if not positions:
-            if not getattr(self, 'markets', None):
+        class _CoinbaseWrapper(_ccxt_async.coinbase):
+            async def fetch_balance(self, params={}):
+                balance = await super().fetch_balance(params)
                 try:
-                    self.load_markets()
+                    method = None
+                    if hasattr(self, 'v3_private_get_brokerage_cfm_balance_summary'):
+                        method = self.v3_private_get_brokerage_cfm_balance_summary
+                    elif hasattr(self, 'v3PrivateGetBrokerageCfmBalanceSummary'):
+                        method = self.v3PrivateGetBrokerageCfmBalanceSummary
+                    if method:
+                        cfm_summary = await method()
+                        if cfm_summary and 'balance_summary' in cfm_summary:
+                            summary = cfm_summary['balance_summary']
+                            cfm_bal_info = summary.get('cfm_usd_balance', {})
+                            cfm_usd = float(cfm_bal_info.get('value') or 0.0)
+                            if 'USD' not in balance:
+                                balance['USD'] = {'free': 0.0, 'used': 0.0, 'total': 0.0}
+                            balance['USD']['free'] = balance['USD'].get('free', 0.0) + cfm_usd
+                            balance['USD']['total'] = balance['USD'].get('total', 0.0) + cfm_usd
+                            if 'total' in balance:
+                                balance['total']['USD'] = balance['total'].get('USD', 0.0) + cfm_usd
+                            if 'free' in balance:
+                                balance['free']['USD'] = balance['free'].get('USD', 0.0) + cfm_usd
                 except Exception:
                     pass
-            try:
-                cfm_func = getattr(self, 'v3_private_get_brokerage_cfm_positions', None) or getattr(self, 'v3PrivateGetBrokerageCfmPositions', None)
-                if cfm_func:
-                    res = cfm_func()
-                    pos_list = res.get('positions') or res.get('cfm_positions') or res.get('data') or []
-                    for item in pos_list:
-                        num_contracts = float(item.get('number_of_contracts') or item.get('contracts') or item.get('amount') or 0.0)
-                        if num_contracts != 0:
-                            prod_id = item.get('product_id') or item.get('symbol') or ''
-                            # Resolve the raw market ID (e.g. "ADP-20DEC30-CDE") to the canonical CCXT symbol (e.g. "ADA/USD:USD-301220")
-                            canonical_symbol = prod_id.replace('-', '/')
-                            if hasattr(self, 'markets_by_id') and self.markets_by_id and prod_id in self.markets_by_id:
-                                market_obj = self.markets_by_id[prod_id]
-                                if isinstance(market_obj, list) and len(market_obj) > 0:
-                                    market_obj = market_obj[0]
-                                if isinstance(market_obj, dict):
-                                    canonical_symbol = market_obj.get('symbol', canonical_symbol)
-                            entry = float(item.get('avg_entry_price') or item.get('entry_price') or 0.0)
-                            mark = float(item.get('current_price') or item.get('mark_price') or entry)
-                            pnl = float(item.get('unrealized_pnl') or item.get('unrealized_pl') or 0.0)
-                            side = str(item.get('side') or 'LONG').upper()
-                            positions.append({
-                                'id': f"cb-{prod_id}",
-                                'symbol': canonical_symbol,
-                                'contracts': num_contracts,
-                                'contractSize': 1.0,
-                                'unrealizedPnl': pnl,
-                                'entryPrice': entry,
-                                'markPrice': mark,
-                                'side': side,
-                                'info': item
-                            })
-            except Exception as e:
-                import traceback
-                print(f"CoinbaseWrapperSync fetch_positions error: {e}")
-                traceback.print_exc()
-        return positions
+                return balance
 
-    def create_order(self, symbol, type, side, amount, price=None, params={}):
-        if not self.options.get('portfolio') and not self.options.get('retail_portfolio_id'):
-            try:
-                portfolios = self.fetch_portfolios()
-                if portfolios:
-                    self.options['portfolio'] = portfolios[0]['id']
-                    self.options['retail_portfolio_id'] = portfolios[0]['id']
-            except Exception:
-                pass
-        if self.options.get('portfolio') and 'retail_portfolio_id' not in params:
-            params = self.extend({'retail_portfolio_id': self.options['portfolio']}, params)
-        return super().create_order(symbol, type, side, amount, price, params)
+            async def fetch_positions(self, symbols=None, params={}):
+                positions = []
+                if not self.options.get('portfolio') and not self.options.get('retail_portfolio_id'):
+                    try:
+                        portfolios = await self.fetch_portfolios()
+                        if portfolios:
+                            self.options['portfolio'] = portfolios[0]['id']
+                            self.options['retail_portfolio_id'] = portfolios[0]['id']
+                    except Exception:
+                        pass
+                if self.options.get('portfolio') and 'retail_portfolio_id' not in params and 'portfolio_uuid' not in params:
+                    params = self.extend({'retail_portfolio_id': self.options['portfolio']}, params)
+                try:
+                    positions = await super().fetch_positions(symbols, params)
+                except Exception:
+                    positions = []
+                if not positions:
+                    if not getattr(self, 'markets', None):
+                        try:
+                            await self.load_markets()
+                        except Exception:
+                            pass
+                    try:
+                        cfm_func = getattr(self, 'v3_private_get_brokerage_cfm_positions', None) or getattr(self, 'v3PrivateGetBrokerageCfmPositions', None)
+                        if cfm_func:
+                            res = await cfm_func()
+                            pos_list = res.get('positions') or res.get('cfm_positions') or res.get('data') or []
+                            for item in pos_list:
+                                num_contracts = float(item.get('number_of_contracts') or item.get('contracts') or item.get('amount') or 0.0)
+                                if num_contracts != 0:
+                                    prod_id = item.get('product_id') or item.get('symbol') or ''
+                                    canonical_symbol = prod_id.replace('-', '/')
+                                    if hasattr(self, 'markets_by_id') and self.markets_by_id and prod_id in self.markets_by_id:
+                                        market_obj = self.markets_by_id[prod_id]
+                                        if isinstance(market_obj, list) and len(market_obj) > 0:
+                                            market_obj = market_obj[0]
+                                        if isinstance(market_obj, dict):
+                                            canonical_symbol = market_obj.get('symbol', canonical_symbol)
+                                    entry = float(item.get('avg_entry_price') or item.get('entry_price') or 0.0)
+                                    mark = float(item.get('current_price') or item.get('mark_price') or entry)
+                                    pnl = float(item.get('unrealized_pnl') or item.get('unrealized_pl') or 0.0)
+                                    side = str(item.get('side') or 'LONG').upper()
+                                    positions.append({
+                                        'id': f"cb-{prod_id}",
+                                        'symbol': canonical_symbol,
+                                        'contracts': num_contracts,
+                                        'contractSize': 1.0,
+                                        'unrealizedPnl': pnl,
+                                        'entryPrice': entry,
+                                        'markPrice': mark,
+                                        'side': side,
+                                        'info': item
+                                    })
+                    except Exception:
+                        pass
+                return positions
+
+            async def create_order(self, symbol, type, side, amount, price=None, params={}):
+                if not self.options.get('portfolio') and not self.options.get('retail_portfolio_id'):
+                    try:
+                        portfolios = await self.fetch_portfolios()
+                        if portfolios:
+                            self.options['portfolio'] = portfolios[0]['id']
+                            self.options['retail_portfolio_id'] = portfolios[0]['id']
+                    except Exception:
+                        pass
+                if self.options.get('portfolio') and 'retail_portfolio_id' not in params:
+                    params = self.extend({'retail_portfolio_id': self.options['portfolio']}, params)
+                return await super().create_order(symbol, type, side, amount, price, params)
+
+        class _CoinbaseWrapperSync(_ccxt_sync.coinbase):
+            def fetch_balance(self, params={}):
+                balance = super().fetch_balance(params)
+                try:
+                    method = None
+                    if hasattr(self, 'v3_private_get_brokerage_cfm_balance_summary'):
+                        method = self.v3_private_get_brokerage_cfm_balance_summary
+                    elif hasattr(self, 'v3PrivateGetBrokerageCfmBalanceSummary'):
+                        method = self.v3PrivateGetBrokerageCfmBalanceSummary
+                    if method:
+                        cfm_summary = method()
+                        if cfm_summary and 'balance_summary' in cfm_summary:
+                            summary = cfm_summary['balance_summary']
+                            cfm_bal_info = summary.get('cfm_usd_balance', {})
+                            cfm_usd = float(cfm_bal_info.get('value') or 0.0)
+                            if 'USD' not in balance:
+                                balance['USD'] = {'free': 0.0, 'used': 0.0, 'total': 0.0}
+                            balance['USD']['free'] = balance['USD'].get('free', 0.0) + cfm_usd
+                            balance['USD']['total'] = balance['USD'].get('total', 0.0) + cfm_usd
+                            if 'total' in balance:
+                                balance['total']['USD'] = balance['total'].get('USD', 0.0) + cfm_usd
+                            if 'free' in balance:
+                                balance['free']['USD'] = balance['free'].get('USD', 0.0) + cfm_usd
+                except Exception:
+                    pass
+                return balance
+
+            def fetch_positions(self, symbols=None, params={}):
+                positions = []
+                if not self.options.get('portfolio') and not self.options.get('retail_portfolio_id'):
+                    try:
+                        portfolios = self.fetch_portfolios()
+                        if portfolios:
+                            self.options['portfolio'] = portfolios[0]['id']
+                            self.options['retail_portfolio_id'] = portfolios[0]['id']
+                    except Exception:
+                        pass
+                if self.options.get('portfolio') and 'retail_portfolio_id' not in params and 'portfolio_uuid' not in params:
+                    params = self.extend({'retail_portfolio_id': self.options['portfolio']}, params)
+                try:
+                    positions = super().fetch_positions(symbols, params)
+                except Exception:
+                    positions = []
+                if not positions:
+                    if not getattr(self, 'markets', None):
+                        try:
+                            self.load_markets()
+                        except Exception:
+                            pass
+                    try:
+                        cfm_func = getattr(self, 'v3_private_get_brokerage_cfm_positions', None) or getattr(self, 'v3PrivateGetBrokerageCfmPositions', None)
+                        if cfm_func:
+                            res = cfm_func()
+                            pos_list = res.get('positions') or res.get('cfm_positions') or res.get('data') or []
+                            for item in pos_list:
+                                num_contracts = float(item.get('number_of_contracts') or item.get('contracts') or item.get('amount') or 0.0)
+                                if num_contracts != 0:
+                                    prod_id = item.get('product_id') or item.get('symbol') or ''
+                                    canonical_symbol = prod_id.replace('-', '/')
+                                    if hasattr(self, 'markets_by_id') and self.markets_by_id and prod_id in self.markets_by_id:
+                                        market_obj = self.markets_by_id[prod_id]
+                                        if isinstance(market_obj, list) and len(market_obj) > 0:
+                                            market_obj = market_obj[0]
+                                        if isinstance(market_obj, dict):
+                                            canonical_symbol = market_obj.get('symbol', canonical_symbol)
+                                    entry = float(item.get('avg_entry_price') or item.get('entry_price') or 0.0)
+                                    mark = float(item.get('current_price') or item.get('mark_price') or entry)
+                                    pnl = float(item.get('unrealized_pnl') or item.get('unrealized_pl') or 0.0)
+                                    side = str(item.get('side') or 'LONG').upper()
+                                    positions.append({
+                                        'id': f"cb-{prod_id}",
+                                        'symbol': canonical_symbol,
+                                        'contracts': num_contracts,
+                                        'contractSize': 1.0,
+                                        'unrealizedPnl': pnl,
+                                        'entryPrice': entry,
+                                        'markPrice': mark,
+                                        'side': side,
+                                        'info': item
+                                    })
+                    except Exception as e:
+                        import traceback
+                        print(f"CoinbaseWrapperSync fetch_positions error: {e}")
+                        traceback.print_exc()
+                return positions
+
+            def create_order(self, symbol, type, side, amount, price=None, params={}):
+                if not self.options.get('portfolio') and not self.options.get('retail_portfolio_id'):
+                    try:
+                        portfolios = self.fetch_portfolios()
+                        if portfolios:
+                            self.options['portfolio'] = portfolios[0]['id']
+                            self.options['retail_portfolio_id'] = portfolios[0]['id']
+                    except Exception:
+                        pass
+                if self.options.get('portfolio') and 'retail_portfolio_id' not in params:
+                    params = self.extend({'retail_portfolio_id': self.options['portfolio']}, params)
+                return super().create_order(symbol, type, side, amount, price, params)
+
+        ccxt = _ccxt_async
+        ccxt_sync = _ccxt_sync
+        CoinbaseWrapper = _CoinbaseWrapper
+        CoinbaseWrapperSync = _CoinbaseWrapperSync
+        _CCXT_INITIALIZED = True
 
 def get_exchange_client(user, is_async=True):
     """
     Factory function to create a CCXT exchange client for a specific user.
     """
+    _ensure_ccxt_loaded()
     ex_id = user.get('exchange_id', 'blofin')
     if ex_id == 'alpaca':
         ex_id = 'blofin'
