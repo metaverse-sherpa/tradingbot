@@ -25,6 +25,18 @@ export default defineConfig({
       resolveDependencies(_filename, deps) {
         return deps.filter(dep => !dep.includes('firebase'));
       }
+    },
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/react/') || id.includes('node_modules/react-dom/') || id.includes('node_modules/react-router')) {
+            return 'react-vendor';
+          }
+          if (id.includes('node_modules/recharts')) {
+            return 'recharts-vendor';
+          }
+        }
+      }
     }
   }
 })

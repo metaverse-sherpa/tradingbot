@@ -9,6 +9,7 @@ MARKETING_ORIGIN = "https://metaversesherpa.io"
 BRAND_NAME = "Metaverse Sherpa"
 FOUNDER_NAME = "John Giles"
 OG_IMAGE_URL = f"{APP_ORIGIN}/architecture_infographic.webp"
+INDEXNOW_KEY = "metaversesherpa2026indexnowkey01"
 
 PUBLIC_ROUTES = [
     {"path": "/", "priority": "1.0", "changefreq": "daily"},
@@ -161,6 +162,118 @@ GUIDES = [
             {
                 "q": "Which tier includes the AI Portfolio Analyst?",
                 "a": "The AI Portfolio Analyst and automated Alpaca execution are included in the Premium Terminal tier ($20.00/month)."
+            }
+        ]
+    },
+    {
+        "slug": "best-automated-stock-trading-bots",
+        "title": "Best Automated Stock Trading Bots for US Equities (2026 Comparison)",
+        "meta_description": "Compare the best automated stock trading bots for US equities in 2026: Metaverse Sherpa vs. Composer, QuantConnect, TradeStation, and DIY Python bots.",
+        "published": "2026-12-13",
+        "updated": "2026-12-13",
+        "read_time": "8 min read",
+        "category": "Comparisons",
+        "summary": "An objective engineering comparison of automated US stock trading platforms—evaluating brokerage custody, coding requirements, live forward-tested transparency, and monthly cost.",
+        "sections": [
+            {
+                "heading": "How to Compare Automated Stock Trading Bots",
+                "body": "When evaluating automated stock trading bots for US equities, focus on five practical criteria: (1) non-custodial brokerage execution (funds remain in a SIPC-insured broker like Alpaca Securities), (2) transparent strategy rules and live forward-tested track records, (3) built-in stop-loss and position-sizing risk controls, (4) setup time without writing boilerplate execution code, and (5) flat, predictable subscription pricing."
+            },
+            {
+                "heading": "Metaverse Sherpa vs. Composer, QuantConnect & DIY Python",
+                "body": "DIY Python scripts offer maximum flexibility but require maintaining servers, handling Alpaca API edge cases, and building your own monitoring. QuantConnect excels for institutional quant researchers comfortable coding in C# or Python. Composer focuses on visual no-code ETF/stock rebalancing. Metaverse Sherpa is purpose-built for US equities traders who want a turnkey, forward-tested systematic pullback bot (Sherpa Velocity) plus Gemini AI portfolio audits connected directly to Alpaca for a flat $20/month—or $0/month for live signals."
+            },
+            {
+                "heading": "Why Transparent Live Forward-Testing Matters",
+                "body": "Many trading platforms advertise curve-fitted backtests that degrade in live markets. Metaverse Sherpa publishes live forward-tested win rates, realized returns, and recent closed US equities signals directly from our execution database so you can verify performance before risking capital."
+            }
+        ],
+        "faqs": [
+            {
+                "q": "What is the most affordable automated stock trading bot for Alpaca?",
+                "a": "Metaverse Sherpa offers Free Access ($0/month) for live US equities entry signals and a $20.00/month Premium Terminal for full automated Alpaca execution and AI portfolio audits."
+            },
+            {
+                "q": "Do I need to know how to code to run Metaverse Sherpa?",
+                "a": "No. You connect your Alpaca Paper or Live API keys once, choose your per-trade risk percentage, and the bot handles scanning, bracket order placement, and daily reporting automatically."
+            }
+        ]
+    },
+    {
+        "slug": "alpaca-paper-trading-bot",
+        "title": "Alpaca Paper Trading Bot: Forward-Test US Equities Automation Risk-Free",
+        "meta_description": "Learn how to run an automated Alpaca paper trading bot on US megacap stocks to validate fills, stop-losses, and strategy performance before going live.",
+        "published": "2026-12-13",
+        "updated": "2026-12-13",
+        "read_time": "5 min read",
+        "category": "Broker Integration",
+        "summary": "A step-by-step workflow for validating automated US stock execution in an Alpaca Paper Trading account before switching to live capital.",
+        "sections": [
+            {
+                "heading": "Why Start With an Alpaca Paper Trading Bot?",
+                "body": "Paper trading mirrors live US market order routing, market-open fills, and bracket order triggers using simulated buying power. Running Metaverse Sherpa on an Alpaca Paper account lets you observe exact entry prices, position sizing, and Telegram/email notifications with zero financial risk."
+            },
+            {
+                "heading": "Transitioning From Paper to Live US Equities Execution",
+                "body": "After observing 2 to 4 weeks of paper fills and verifying that your per-trade risk percentage (default 2.0%) matches your comfort level, simply swap your Paper API credentials for Live Alpaca API keys in Settings. All keys are encrypted at rest with symmetric Fernet encryption."
+            }
+        ],
+        "faqs": [
+            {
+                "q": "Is Alpaca Paper Trading free?",
+                "a": "Yes. Alpaca Securities provides free paper trading accounts with simulated US equities buying power and full API access."
+            }
+        ]
+    },
+    {
+        "slug": "automated-trading-risk-management",
+        "title": "Automated Trading Bot Risk Management: Position Sizing, Stop-Losses & Drawdown Control",
+        "meta_description": "How systematic US stock trading bots protect capital using fixed-percentage risk sizing, bracket orders, and trend filters to cap drawdowns.",
+        "published": "2026-12-13",
+        "updated": "2026-12-13",
+        "read_time": "6 min read",
+        "category": "Risk Management",
+        "summary": "Why mathematical position sizing and pre-set bracket orders are the foundation of sustainable automated US equities trading.",
+        "sections": [
+            {
+                "heading": "Fixed-Percentage Risk Sizing Explained",
+                "body": "Instead of buying an arbitrary dollar amount of every stock, a disciplined trading bot sizes each position so that hitting the stop-loss risks a fixed percentage of account equity (such as 1% to 2%). Volatile stocks automatically receive smaller share counts while steadier megacap stocks receive larger allocations."
+            },
+            {
+                "heading": "Automated Bracket Orders (Entry + Stop-Loss + Take-Profit)",
+                "body": "Every Sherpa Velocity Pullback trade is submitted with pre-defined exit parameters. Because stop-losses and take-profits are enforced systematically at the brokerage level, emotional hesitation never turns a small pullback stop-out into a catastrophic portfolio drawdown."
+            }
+        ],
+        "faqs": [
+            {
+                "q": "Can I customize my risk per trade in Metaverse Sherpa?",
+                "a": "Yes. You can configure your stock risk percentage directly in your Settings page before enabling automated Alpaca execution."
+            }
+        ]
+    },
+    {
+        "slug": "automated-trading-bot-pricing-comparison",
+        "title": "How Much Does an Automated Stock Trading Bot Cost? Pricing & Value Breakdown",
+        "meta_description": "Compare automated stock trading bot pricing in 2026: subscription tiers, hidden AUM fees, brokerage commissions, and why flat $20/mo pricing wins.",
+        "published": "2026-12-13",
+        "updated": "2026-12-13",
+        "read_time": "5 min read",
+        "category": "Pricing",
+        "summary": "Understand the true cost of automated US stock trading—from flat-fee SaaS bots like Metaverse Sherpa ($20/mo) to high-fee advisory and quant platforms.",
+        "sections": [
+            {
+                "heading": "Flat Subscription vs. Percentage-of-AUM Fees",
+                "body": "Many robo-advisors and managed quant funds charge 0.50% to 2.00% of assets under management (AUM) plus performance fees, which compound against you as your account grows. A flat-fee automated trading bot like Metaverse Sherpa ($20.00/month) keeps your software cost fixed regardless of portfolio size, while Alpaca Securities provides commission-free US equities execution."
+            },
+            {
+                "heading": "Start Free Before Upgrading",
+                "body": "Metaverse Sherpa's Free Access tier ($0/month) delivers live US equities entry signals via Telegram and Email so you can evaluate signal quality before committing to the $20.00/month Premium Terminal."
+            }
+        ],
+        "faqs": [
+            {
+                "q": "Are there any performance fees or AUM cuts on Metaverse Sherpa?",
+                "a": "No. Premium Terminal is a flat $20.00/month subscription with zero AUM fees or profit-sharing cuts."
             }
         ]
     }
