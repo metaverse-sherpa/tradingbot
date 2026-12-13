@@ -27,6 +27,12 @@ server {
     root /home/gilesasp/tradingbot/www-root;
     index index.html;
 
+    # Security & YMYL Trust Headers
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+
     ssl_certificate /etc/letsencrypt/live/metaversesherpa.io/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/metaversesherpa.io/privkey.pem;
     include /etc/letsencrypt/options-ssl-nginx.conf;

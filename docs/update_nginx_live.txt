@@ -23,6 +23,12 @@ server {
     root /home/gilesasp/tradingbot/webapp-react/dist;
     index index.html;
 
+    # Security & YMYL Trust Headers
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;
+
     # 1. Enable Gzip Compression for static text/code files
     gzip on;
     gzip_vary on;
