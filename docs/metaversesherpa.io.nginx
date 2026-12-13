@@ -1,31 +1,79 @@
-# HTTP server block: Serves the static website initially, and will be updated by Certbot
+# 301 CANONICAL REDIRECT: www.metaversesherpa.io -> https://metaversesherpa.io
 server {
     listen 80;
     listen [::]:80;
     server_name metaversesherpa.io www.metaversesherpa.io;
+    return 301 https://metaversesherpa.io$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name www.metaversesherpa.io;
+
+    ssl_certificate /etc/letsencrypt/live/metaversesherpa.io/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/metaversesherpa.io/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+    return 301 https://metaversesherpa.io$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name metaversesherpa.io;
 
     root /home/gilesasp/tradingbot/www-root;
     index index.html;
+
+    ssl_certificate /etc/letsencrypt/live/metaversesherpa.io/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/metaversesherpa.io/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
 
     # Enable Gzip compression
     gzip on;
     gzip_vary on;
     gzip_min_length 1024;
     gzip_proxied any;
-    gzip_types text/plain text/css application/json application/javascript text/xml application/xml;
+    gzip_types text/plain text/css application/json application/javascript text/xml application/xml image/svg+xml application/manifest+json;
+
+    # Explicit Content-Type for AI Discovery & Web Manifest (never soft-404 to index.html)
+    location = /.well-known/ard.json {
+        default_type application/json;
+        add_header Cache-Control "public, max-age=3600";
+        try_files $uri =404;
+    }
+
+    location = /.well-known/ai-catalog.json {
+        default_type application/json;
+        add_header Cache-Control "public, max-age=3600";
+        try_files $uri =404;
+    }
+
+    location = /manifest.webmanifest {
+        default_type application/manifest+json;
+        add_header Cache-Control "public, max-age=86400";
+        try_files $uri =404;
+    }
+
+    location ~ ^/(robots\.txt|sitemap\.xml|llms\.txt|llms-full\.txt)$ {
+        add_header Cache-Control "public, max-age=3600";
+        try_files $uri =404;
+    }
 
     # Cache static assets
-    location ~* \.(jpg|jpeg|png|gif|ico|svg|css|js)$ {
+    location ~* \.(jpg|jpeg|png|webp|gif|ico|svg|css|js|woff2)$ {
         expires 1y;
         add_header Cache-Control "public, max-age=31536000, immutable";
         try_files $uri =404;
     }
 
     location / {
-        try_files $uri $uri/ /index.html;
+        try_files $uri $uri/ =404;
     }
 
     access_log /var/log/nginx/metaversesherpa.access.log;
     error_log /var/log/nginx/metaversesherpa.error.log;
 }
-

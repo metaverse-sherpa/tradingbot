@@ -1,39 +1,29 @@
-# Metaversesherpa AI Trading Platform
+# Metaverse Sherpa — Automated Stock Trading Bot for US Equities
 
-> Metaversesherpa is an automated algorithmic trading platform designed for both traditional equities and cryptocurrencies, featuring AI-driven portfolio diagnostic tools.
+> Metaverse Sherpa is an institutional-grade automated stock trading bot and AI portfolio auditing platform for US equities, founded by Silicon Valley veteran John Giles.
 
-## Core Features
-1. **Automated Trade Execution**: Hands-free bots executing proprietary quantitative strategies via API.
-2. **AI Portfolio Auditing**: Gemini AI-powered diagnostic engine that evaluates static portfolios, provides health scores, and recommends actionable reallocation plans.
+## Core Offerings
+1. **Automated US Equities Execution**: Systematic pullback trading bot executing bracket orders via Alpaca Securities API with pre-set stop-losses and take-profits.
+2. **AI Portfolio Optimization Analyst**: Gemini-powered US equities portfolio health scoring, sentiment analysis, and rebalancing action plans.
+3. **Institutional & Custom Advisory**: Custom algorithmic architecture and engineering advisory for startups, family offices, and HNW individuals.
 
-## Proprietary Strategies
-
-### Valkyrie Elite Scalper
-- **Asset Class**: Cryptocurrency
-- **Philosophy**: Targets high-integrity trend continuation pullbacks on high-volume assets using Bollinger Bands, volatility squeeze, and ADX.
-- **Backtest (3 Years)**: 58.4% Win Rate, 4.12 Sharpe Ratio, -19.5% Maximum Drawdown.
-- **Frequency**: High-frequency scalping.
-
-### Sherpa Velocity Pullback
-- **Asset Class**: US Equities
-- **Philosophy**: Captures short-term oversold pullback cycles on megacap US equities during robust uptrends.
-- **Backtest (5 Years)**: 68.4% Win Rate, 2.14 Sharpe Ratio, -22.7% Maximum Drawdown.
-- **Frequency**: Daily swing trading.
-
-## Broker & Exchange Integrations
-- **Stocks/Equities**: Alpaca
-- **Cryptocurrency**: Binance, Coinbase, Blofin, Bitget
+## Flagship Strategy
+- **Sherpa Velocity Pullback (US Equities)**: Daily swing pullback engine on megacap US equities (Daily Close > EMA 200, SuperTrend(10,3) UP, 4-period RSI < 26). Live forward-tested metrics and closed signal history are published at https://bot.metaversesherpa.io/strategies/sherpa-velocity.
 
 ## Pricing
-- **Standard Tier**: Free. Includes portfolio diagnostics and basic tracking (read-only).
-- **Premium Tier**: $20.00 USD (paid via TRON USDT). Unlocks full automated trade execution, live algorithmic signals, and API broker integration.
+- **Free Access ($0/month)**: Live US equities entry signals via Telegram & Email.
+- **Premium Terminal ($20.00/month)**: Full entry & exit parameters, automated Alpaca API trade execution, AI Portfolio Analyst, and nightly market scans.
 
-## Optional
-
-[Home Page](/)
-[Valkyrie Elite Strategy](/strategies/valkyrie-elite)
-[Sherpa Velocity Strategy](/strategies/sherpa-velocity)
-[Premium Upgrades](/premium)
+## Canonical Links
+- [Marketing & Advisory Home](https://metaversesherpa.io/)
+- [Automated Trading Terminal](https://bot.metaversesherpa.io/)
+- [Sherpa Velocity Strategy & Live Track Record](https://bot.metaversesherpa.io/strategies/sherpa-velocity)
+- [Pricing & Plans](https://bot.metaversesherpa.io/pricing)
+- [Frequently Asked Questions](https://bot.metaversesherpa.io/faq)
+- [Automated Trading Bot Guides](https://bot.metaversesherpa.io/guides)
+- [Privacy Policy](https://metaversesherpa.io/privacy-policy.html)
+- [Risk Disclosure](https://metaversesherpa.io/risk-disclosure.html)
+- [Full Machine-Readable Documentation](https://metaversesherpa.io/llms-full.txt)
 
 ## Legal Disclaimer
-Trading stocks, cryptocurrencies, and other financial instruments involves a high degree of risk and may not be suitable for all investors. Past performance of any trading system or methodology is not necessarily indicative of future results.
+Trading US stocks and equities involves a high degree of risk and may not be suitable for all investors. Past or simulated performance is not indicative of future results. Metaverse Sherpa is non-custodial software and is not a registered financial advisor.

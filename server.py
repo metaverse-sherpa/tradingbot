@@ -64,6 +64,8 @@ CORS(
             "origins": [
                 FRONTEND_ORIGIN,
                 "https://bot.metaversesherpa.io",
+                "https://metaversesherpa.io",
+                "https://www.metaversesherpa.io",
                 "https://www.elliottwaves.ai",
                 "https://elliottwaves.ai",
                 "http://localhost:5173",
@@ -79,7 +81,9 @@ _PUBLIC_CACHEABLE_API_PREFIXES = (
     ('/api/config', 300),
     ('/api/faq', 300),
     ('/api/docs', 300),
+    ('/api/guides', 300),
     ('/api/signals/closed', 60),
+    ('/api/stats/free', 60),
 )
 
 @app.after_request
@@ -130,7 +134,9 @@ app.register_blueprint(portfolio_bp)
 app.register_blueprint(custom_strategies_bp)
 
 from web_api.routes_ssr import ssr_bp
+from web_api.routes_seo import seo_bp
 app.register_blueprint(ssr_bp)
+app.register_blueprint(seo_bp)
 
 
 # ----------------- Serve Frontend -----------------
@@ -251,6 +257,8 @@ def health():
 @app.after_request
 def add_security_headers(response):
     response.headers['Cross-Origin-Opener-Policy'] = 'same-origin-allow-popups'
+    if request.path.startswith('/unsubscribe'):
+        response.headers['X-Robots-Tag'] = 'noindex, nofollow'
     return response
 
 # ----------------- Global Error Handler -----------------

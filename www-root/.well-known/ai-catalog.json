@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0",
+  "provider": {
+    "name": "Metaverse Sherpa",
+    "url": "https://metaversesherpa.io",
+    "app_url": "https://bot.metaversesherpa.io",
+    "founder": "John Giles"
+  },
+  "products": [
+    {
+      "id": "free-access",
+      "name": "Free Access",
+      "price_usd": 0.0,
+      "billing_period": "month",
+      "url": "https://bot.metaversesherpa.io/pricing",
+      "features": [
+        "Live US equities entry signals via Telegram & Email",
+        "Transparent forward-tested strategy metrics"
+      ]
+    },
+    {
+      "id": "premium-terminal",
+      "name": "Premium Terminal",
+      "price_usd": 20.0,
+      "billing_period": "month",
+      "url": "https://bot.metaversesherpa.io/pricing",
+      "features": [
+        "Automated US equities trade execution via Alpaca Securities API",
+        "Full entry, stop-loss, and take-profit parameters",
+        "AI Portfolio Optimization Analyst",
+        "Nightly US equities market scans"
+      ]
+    }
+  ],
+  "strategies": [
+    {
+      "id": "sherpa-velocity-pullback",
+      "name": "Sherpa Velocity Pullback",
+      "asset_class": "US Equities",
+      "broker": "Alpaca Securities",
+      "url": "https://bot.metaversesherpa.io/strategies/sherpa-velocity",
+      "live_stats_api": "https://bot.metaversesherpa.io/api/stats/free"
+    }
+  ]
+}

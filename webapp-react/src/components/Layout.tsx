@@ -98,6 +98,7 @@ const SparklesIcon = ({ size = 20, className = '' }) => (
 
 import api from '../lib/api';
 import { useAuthStore } from '../store/useStore';
+import { openConsentBanner } from './ConsentBanner';
 
 const Layout: React.FC = () => {
   const location = useLocation();
@@ -189,7 +190,7 @@ const Layout: React.FC = () => {
           <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
             <div className="flex items-center gap-8">
               <Link to={showAuthenticatedUI ? "/dashboard" : "/"} className="text-white font-bold tracking-widest text-lg flex items-center gap-2 hover:opacity-80 transition-opacity">
-                <img src="/favicon.svg" alt="Metaverse Sherpa" className="w-8 h-8" />
+                <img src="/favicon.svg" alt="Metaverse Sherpa" width={32} height={32} className="w-8 h-8" />
                 Metaverse Sherpa
               </Link>
               
@@ -200,23 +201,30 @@ const Layout: React.FC = () => {
               {showAuthenticatedUI ? (
                 <div className="relative" ref={profileRef}>
                   <div className="flex items-center gap-4 cursor-pointer">
-                    <Link to="/help" className="text-gray-400 hover:text-white transition-colors">
+                    <Link to="/help" aria-label="Help and Documentation" className="text-gray-400 hover:text-white transition-colors">
                       <HelpCircleIcon size={20} />
                     </Link>
-                    <div onClick={() => setProfileOpen(!profileOpen)} className="flex items-center justify-center relative">
+                    <button
+                      type="button"
+                      aria-label="Open account menu"
+                      aria-haspopup="menu"
+                      aria-expanded={profileOpen}
+                      onClick={() => setProfileOpen(!profileOpen)}
+                      className="flex items-center justify-center relative"
+                    >
                       {displayUser?.avatar_url ? (
-                        <img src={displayUser.avatar_url} alt="Profile" className="w-8 h-8 rounded-full border border-white/20 object-cover" />
+                        <img src={displayUser.avatar_url} alt="Profile" width={32} height={32} className="w-8 h-8 rounded-full border border-white/20 object-cover" />
                       ) : (
                         <div className="w-8 h-8 rounded-full bg-green-500/20 text-green-400 flex items-center justify-center text-xs font-bold uppercase overflow-hidden border border-white/20">
                           {displayUser?.full_name ? displayUser.full_name.charAt(0) : displayUser?.email?.charAt(0) || 'U'}
                         </div>
                       )}
                       {isPremium && (
-                        <div className="absolute -bottom-1 -right-1 bg-yellow-500 rounded-full w-3.5 h-3.5 flex items-center justify-center text-[8px] border-[1.5px] border-[#1f2028] shadow-sm">
+                        <div className="absolute -bottom-1 -right-1 bg-yellow-500 rounded-full w-3.5 h-3.5 flex items-center justify-center text-[8px] border-[1.5px] border-[#1f2028] shadow-sm" aria-hidden="true">
                           💎
                         </div>
                       )}
-                    </div>
+                    </button>
                   </div>
                   
                   {/* Dropdown Menu */}
@@ -274,15 +282,25 @@ const Layout: React.FC = () => {
           
           {/* Financial Disclaimer Footer */}
           <footer className="mt-auto pt-24 pb-8 px-4 text-center">
-            <div className="max-w-4xl mx-auto text-[10px] sm:text-xs text-gray-400 leading-relaxed space-y-4">
-              <p>
-                <strong>Disclaimer:</strong> Trading stocks, equities, options, and other financial instruments involves a high degree of risk and may not be suitable for all investors. Past performance of any trading system or methodology is not necessarily indicative of future results.
+            <div className="max-w-4xl mx-auto text-xs text-gray-300 leading-relaxed space-y-4">
+              <nav aria-label="Footer navigation" className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 pb-4 border-b border-white/10 text-xs font-medium">
+                <Link to="/strategies" className="hover:text-cyan-400 transition-colors">Strategies</Link>
+                <Link to="/strategies/sherpa-velocity" className="hover:text-cyan-400 transition-colors">Sherpa Velocity</Link>
+                <Link to="/pricing" className="hover:text-cyan-400 transition-colors">Pricing</Link>
+                <Link to="/faq" className="hover:text-cyan-400 transition-colors">FAQ</Link>
+                <Link to="/guides" className="hover:text-cyan-400 transition-colors">Guides</Link>
+                <a href="https://metaversesherpa.io/privacy-policy.html" target="_blank" rel="noopener noreferrer" className="hover:text-cyan-400 transition-colors">Privacy Policy</a>
+                <a href="https://metaversesherpa.io/risk-disclosure.html" target="_blank" rel="noopener noreferrer" className="hover:text-cyan-400 transition-colors">Risk Disclosure</a>
+                <button type="button" onClick={openConsentBanner} className="hover:text-cyan-400 transition-colors underline">Analytics Preferences</button>
+              </nav>
+              <p className="text-gray-400">
+                <strong>Disclaimer:</strong> Trading US stocks and equities involves a high degree of risk and may not be suitable for all investors. Past or simulated performance of any trading system or methodology is not necessarily indicative of future results.
               </p>
-              <p>
-                Metaversesherpa provides algorithmic trading tools and portfolio analytics for informational and educational purposes only. We are not registered financial advisors. By using this platform, you acknowledge that you are solely responsible for your own investment decisions and any resulting financial losses.
+              <p className="text-gray-400">
+                Metaverse Sherpa provides automated trading tools and AI portfolio analytics for informational and educational purposes only. We are not registered financial advisors. By using this platform, you acknowledge that you are solely responsible for your own investment decisions and any resulting financial losses.
               </p>
-              <p>
-                © {new Date().getFullYear()} Metaversesherpa AI. All rights reserved.
+              <p className="text-gray-400">
+                © {new Date().getFullYear()} Metaverse Sherpa. All rights reserved.
               </p>
             </div>
           </footer>
@@ -300,7 +318,7 @@ const Layout: React.FC = () => {
                   </Link>
                 </div>
               </div>
-              <button onClick={handleDismissBanner} className="text-black hover:text-white transition-colors shrink-0 p-1">
+              <button type="button" aria-label="Dismiss expiration banner" onClick={handleDismissBanner} className="text-black hover:text-white transition-colors shrink-0 p-1">
                 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
               </button>
             </div>

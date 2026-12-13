@@ -1,0 +1,31 @@
+# Metaverse Sherpa — Complete Marketing & Platform Documentation
+
+Canonical Marketing URL: https://metaversesherpa.io/
+Canonical Trading Terminal URL: https://bot.metaversesherpa.io/
+Founder: John Giles (Silicon Valley veteran with 20+ years leading global engineering and product teams)
+Asset Class Focus: US Equities (Megacap US Stocks via Alpaca Securities)
+
+## Platform Overview
+Metaverse Sherpa combines systematic US equities algorithmic trading with AI-powered portfolio diagnostics. Users retain full custody of their funds in their own Alpaca Securities brokerage accounts; API keys are encrypted at rest with symmetric Fernet encryption.
+
+## Flagship Strategy: Sherpa Velocity Pullback
+- **Market**: Megacap US Equities
+- **Logic**: Daily Close > EMA(200), SuperTrend(10, 3) UP, 4-period RSI < 26.
+- **Execution**: Daily scan at 9:31 AM EST via Alpaca Securities API with fixed-percentage risk sizing and automatic stop-loss / take-profit brackets.
+- **Live Performance**: Forward-tested win rate, realized return, and verified closed signals are published live at https://bot.metaversesherpa.io/strategies/sherpa-velocity and via https://bot.metaversesherpa.io/api/stats/free.
+
+## Pricing
+- **Free Access ($0.00/month)**: Live US equities entry signals via Telegram and Email.
+- **Premium Terminal ($20.00/month)**: Full automated Alpaca API execution, complete entry/exit parameters, AI Portfolio Optimization Analyst, and nightly market scans.
+
+## Advisory & Custom Engineering
+Metaverse Sherpa offers institutional and custom algorithmic advisory services for startups, family offices, and high-net-worth individuals via https://metaversesherpa.io/#consulting.
+
+## Educational Guides (Hosted on Trading Terminal)
+- Automated Stock Trading Bots: https://bot.metaversesherpa.io/guides/automated-stock-trading-bots
+- Alpaca Trading Bot Setup: https://bot.metaversesherpa.io/guides/alpaca-trading-bot-setup
+- Systematic Pullback Trading Strategy: https://bot.metaversesherpa.io/guides/pullback-trading-strategy
+- AI Portfolio Audits: https://bot.metaversesherpa.io/guides/ai-portfolio-audit
+
+## Legal & Risk Disclosure
+Trading stocks and equities involves a high degree of risk and may not be suitable for all investors. Past or simulated performance is not indicative of future results. Metaverse Sherpa is not a registered financial advisor.

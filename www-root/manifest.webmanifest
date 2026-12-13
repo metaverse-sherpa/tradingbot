@@ -1,0 +1,17 @@
+{
+  "name": "Metaverse Sherpa — Automated Stock Trading Bot",
+  "short_name": "Metaverse Sherpa",
+  "description": "Institutional-grade automated stock trading bot and AI portfolio auditing platform for US equities.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f131f",
+  "theme_color": "#0f131f",
+  "icons": [
+    {
+      "src": "/images/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
