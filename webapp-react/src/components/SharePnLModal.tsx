@@ -16,6 +16,7 @@ const SharePnLModal: React.FC<SharePnLModalProps> = ({ trade, stat, type, onClos
   const [loading, setLoading] = useState(true);
   const [loadingText, setLoadingText] = useState('Generating your premium card...');
   const [copied, setCopied] = useState(false);
+  const [copiedPost, setCopiedPost] = useState(false);
 
   const symbol = trade?.symbol || '';
   const side = trade?.side || 'LONG';
@@ -114,6 +115,36 @@ const SharePnLModal: React.FC<SharePnLModalProps> = ({ trade, stat, type, onClos
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleCopyBreakdown = () => {
+    const ledgerUrl = 'https://bot.metaversesherpa.io/strategies/sherpa-velocity';
+    let postText = '';
+    if (stat) {
+      const wr = Number(stat.win_rate || 0).toFixed(1);
+      const realized = Number(stat.realized_pct || 0);
+      const total = (stat.wins || 0) + (stat.losses || 0);
+      postText =
+        `Transparent US Equities Bot Update — ${strategyName || 'Sherpa Velocity Pullback'}:\n` +
+        `• Forward-tested Win Rate: ${wr}% (${stat.wins || 0}W / ${stat.losses || 0}L across ${total} closed trades)\n` +
+        `• Realized Return (2% risk/trade): ${realized >= 0 ? '+' : ''}${realized.toFixed(2)}%\n` +
+        `• Executed via Alpaca bracket orders (wins + capped stop-outs tracked live)\n\n` +
+        `Full live ledger: ${ledgerUrl}\n` +
+        `Free signals / Paper trading: ${refLink}`;
+    } else {
+      const pct = Number(roe || 0);
+      const outcome = pct >= 0 ? 'Winning Pullback Setup' : 'Capped Stop-Out (Risk Managed)';
+      postText =
+        `Transparent US Equities Trade Breakdown — ${symbol.split('/')[0]} (${side.toUpperCase()}):\n` +
+        `• Result: ${outcome} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)\n` +
+        `• Entry: $${Number(entry || 0).toFixed(2)} | Exit/Mark: $${Number(mark || 0).toFixed(2)}\n` +
+        `• Automated via Sherpa Velocity Pullback on Alpaca Securities\n\n` +
+        `Verify full live ledger: ${ledgerUrl}\n` +
+        `Try free signals: ${refLink}`;
+    }
+    navigator.clipboard.writeText(postText);
+    setCopiedPost(true);
+    setTimeout(() => setCopiedPost(false), 2500);
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4 animate-in fade-in duration-200">
       <div className="bg-[#1b1f2c]/90 rounded-2xl border border-white/10 w-full overflow-hidden flex flex-col gap-3 p-4 sm:p-5 relative max-w-[360px] animate-in zoom-in-95 duration-200">
@@ -156,6 +187,13 @@ const SharePnLModal: React.FC<SharePnLModalProps> = ({ trade, stat, type, onClos
                     <LinkIcon size={16} /> {copied ? 'Copied!' : 'Copy Invite Link'}
                   </button>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleCopyBreakdown}
+                  className="w-full h-10 bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 font-semibold rounded-lg hover:bg-cyan-500/25 active:scale-95 transition-all text-xs flex items-center justify-center gap-2"
+                >
+                  {copiedPost ? 'Copied X / Reddit Breakdown!' : 'Copy Transparent X / Reddit Breakdown'}
+                </button>
                 <p className="text-[10px] text-gray-400 text-center leading-normal">
                   Scan the QR code on the card or use your referral link to earn 30 days free Premium for every 3 members referred!
                 </p>
