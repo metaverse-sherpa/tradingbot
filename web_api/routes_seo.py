@@ -11,7 +11,7 @@ from web_api.seo_content import (
     OG_IMAGE_URL,
     INDEXNOW_KEY,
     PUBLIC_ROUTES,
-    GUIDES,
+    get_all_guides,
     get_guide_by_slug,
     get_live_forward_stats,
     get_public_faqs,
@@ -37,7 +37,7 @@ def sitemap_xml():
             f"    <priority>{r['priority']}</priority>\n"
             f"  </url>"
         )
-    for g in GUIDES:
+    for g in get_all_guides():
         urls.append(
             f"  <url>\n"
             f"    <loc>{APP_ORIGIN}/guides/{g['slug']}</loc>\n"
@@ -133,7 +133,7 @@ def llms_txt():
         stats_line = "- **Live Forward-Tested Performance**: Updated daily via `/api/stats/free` and published on the strategy page.\n"
 
     guide_links = "\n".join(
-        [f"- [{g['title']}]({APP_ORIGIN}/guides/{g['slug']}): {g['summary']}" for g in GUIDES]
+        [f"- [{g['title']}]({APP_ORIGIN}/guides/{g['slug']}): {g['summary']}" for g in get_all_guides()]
     )
 
     body = f"""# {BRAND_NAME} — Automated Stock Trading Bot for US Equities
@@ -202,7 +202,7 @@ def llms_full_txt():
         parts.append(f"- Active Open Positions: {stats['active_count']}\n")
 
     parts.append("## In-Depth Guides")
-    for g in GUIDES:
+    for g in get_all_guides():
         parts.append(f"\n### {g['title']}")
         parts.append(f"URL: {APP_ORIGIN}/guides/{g['slug']}")
         parts.append(g["summary"])
@@ -316,7 +316,7 @@ def ai_catalog_json():
                 "url": f"{APP_ORIGIN}/guides/{g['slug']}",
                 "category": g["category"],
             }
-            for g in GUIDES
+            for g in get_all_guides()
         ],
     }
     resp = make_response(json.dumps(payload, indent=2), 200)
@@ -373,7 +373,7 @@ def api_guides_list():
                     "category": g["category"],
                     "summary": g["summary"],
                 }
-                for g in GUIDES
+                for g in get_all_guides()
             ]
         }
     ), 200

@@ -281,8 +281,128 @@ GUIDES = [
 ]
 
 
+def get_monthly_recap_guides(max_months: int = 12):
+    """Auto-generate monthly forward-tested performance recap guides from closed Sherpa Velocity signals."""
+    recaps = []
+    try:
+        with database.db_session() as conn:
+            c = conn.cursor()
+            c.execute(
+                """
+                SELECT symbol, side, entry_price, exit_price, pnl_pct, close_time
+                FROM TheoreticalTrades
+                WHERE status != 'open' AND strategy = 'Sherpa Velocity Pullback' AND close_time IS NOT NULL
+                ORDER BY close_time DESC
+                LIMIT 500
+                """
+            )
+            rows = [dict(r) for r in c.fetchall()]
+    except Exception:
+        rows = []
+
+    if not rows:
+        return []
+
+    buckets = {}
+    for r in rows:
+        ts = r.get("close_time") or 0
+        if not ts:
+            continue
+        dt = datetime.fromtimestamp(ts, tz=timezone.utc)
+        key = dt.strftime("%Y-%m")
+        buckets.setdefault(key, {"dt": dt, "trades": []})["trades"].append(r)
+
+    for key in sorted(buckets.keys(), reverse=True)[:max_months]:
+        dt = buckets[key]["dt"]
+        trades = buckets[key]["trades"]
+        month_label = dt.strftime("%B %Y")
+        slug = f"sherpa-velocity-recap-{dt.strftime('%B-%Y').lower()}"
+        updated_iso = max(
+            datetime.fromtimestamp(t["close_time"], tz=timezone.utc).strftime("%Y-%m-%d")
+            for t in trades
+            if t.get("close_time")
+        )
+
+        pnls = [float(t["pnl_pct"]) for t in trades if t.get("pnl_pct") is not None]
+        wins = sum(1 for p in pnls if p > 0)
+        losses = sum(1 for p in pnls if p <= 0)
+        total = len(trades)
+        win_rate = (wins / len(pnls) * 100.0) if pnls else 0.0
+        avg_pnl = (sum(pnls) / len(pnls)) if pnls else 0.0
+        best_trade = max(trades, key=lambda t: float(t.get("pnl_pct") or -9999))
+        best_sym = best_trade.get("symbol", "N/A")
+        best_pnl = float(best_trade.get("pnl_pct") or 0.0)
+
+        trade_lines = []
+        for t in trades[:15]:
+            p = float(t["pnl_pct"]) if t.get("pnl_pct") is not None else 0.0
+            c_date = datetime.fromtimestamp(t["close_time"], tz=timezone.utc).strftime("%Y-%m-%d")
+            trade_lines.append(
+                f"{t.get('symbol')} ({str(t.get('side', 'LONG')).upper()}): "
+                f"Entry ${float(t.get('entry_price') or 0):.2f} -> Exit ${float(t.get('exit_price') or 0):.2f} "
+                f"({p:+.2f}%, closed {c_date})"
+            )
+
+        recaps.append(
+            {
+                "slug": slug,
+                "title": f"Sherpa Velocity Performance Recap — {month_label} (US Equities)",
+                "meta_description": (
+                    f"Verified {month_label} forward-tested performance for Metaverse Sherpa's automated US equities trading bot: "
+                    f"{total} closed trades, {win_rate:.1f}% win rate, {avg_pnl:+.2f}% avg trade return."
+                ),
+                "published": updated_iso,
+                "updated": updated_iso,
+                "read_time": "3 min read",
+                "category": "Monthly Recap",
+                "summary": (
+                    f"Live forward-tested US equities performance recap for {month_label}: "
+                    f"{total} closed Sherpa Velocity Pullback trades ({wins}W / {losses}L, {win_rate:.1f}% win rate, "
+                    f"{avg_pnl:+.2f}% average return per closed signal)."
+                ),
+                "sections": [
+                    {
+                        "heading": f"{month_label} Forward-Tested Highlights",
+                        "body": (
+                            f"During {month_label}, the Sherpa Velocity Pullback US equities engine closed {total} verified signals "
+                            f"with {wins} winning trades and {losses} losing trades ({win_rate:.1f}% win rate) and an average return of "
+                            f"{avg_pnl:+.2f}% per closed trade. The top-performing closed setup was {best_sym} at {best_pnl:+.2f}%."
+                        ),
+                    },
+                    {
+                        "heading": "Verified Closed Signals Ledger",
+                        "body": " | ".join(trade_lines),
+                    },
+                    {
+                        "heading": "Execution Methodology & Risk Disclosure",
+                        "body": (
+                            "All signals are generated systematically at US market open (9:31 AM EST) using Daily Close > EMA(200), "
+                            "SuperTrend(10, 3) UP, and 4-period RSI < 26, and executed via Alpaca Securities bracket orders. "
+                            "Past or forward-tested performance is not indicative of future results. Metaverse Sherpa is not a registered financial advisor."
+                        ),
+                    },
+                ],
+                "faqs": [
+                    {
+                        "q": f"How did Sherpa Velocity perform in {month_label}?",
+                        "a": f"In {month_label}, Sherpa Velocity Pullback closed {total} US equities signals with a {win_rate:.1f}% win rate ({wins} wins, {losses} losses) and {avg_pnl:+.2f}% average return per trade.",
+                    },
+                    {
+                        "q": "Where does this monthly performance data come from?",
+                        "a": "Every monthly recap is auto-generated directly from our live TheoreticalTrades database backing /api/signals/closed with zero manual cherry-picking.",
+                    },
+                ],
+            }
+        )
+    return recaps
+
+
+def get_all_guides():
+    return GUIDES + get_monthly_recap_guides()
+
+
 def get_guide_by_slug(slug: str):
-    for g in GUIDES:
+    for g in get_all_guides():
         if g["slug"] == slug:
             return g
     return None

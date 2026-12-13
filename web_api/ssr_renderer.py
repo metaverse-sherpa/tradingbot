@@ -7,7 +7,7 @@ from web_api.seo_content import (
     BRAND_NAME,
     FOUNDER_NAME,
     OG_IMAGE_URL,
-    GUIDES,
+    get_all_guides,
     get_guide_by_slug,
     get_live_forward_stats,
     get_recent_closed_signals,
@@ -134,7 +134,7 @@ def generate_ssr_html(path: str) -> str:
         )
         guide_items = "".join(
             f'<li><a href="{APP_ORIGIN}/guides/{esc(g["slug"])}">{esc(g["title"])}</a> — {esc(g["summary"])}</li>'
-            for g in GUIDES
+            for g in get_all_guides()
         )
         body_html = f"""
         <h1>Automated Stock Trading Bot for US Equities — 24/7 Systematic Execution</h1>
@@ -241,7 +241,7 @@ def generate_ssr_html(path: str) -> str:
         cards = "".join(
             f'<article><h2><a href="{APP_ORIGIN}/guides/{esc(g["slug"])}">{esc(g["title"])}</a></h2>'
             f'<p>{esc(g["summary"])}</p></article>'
-            for g in GUIDES
+            for g in get_all_guides()
         )
         body_html = f"<h1>Automated Stock Trading Bot Guides</h1><p>{esc(description)}</p>{cards}"
 
