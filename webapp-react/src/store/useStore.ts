@@ -39,6 +39,7 @@ const AUTH_CACHE_KEY = 'ms_auth_ui_cache';
 
 export type CachedAuthUser = Pick<
   User,
+  | 'id'
   | 'email'
   | 'full_name'
   | 'avatar_url'
@@ -46,6 +47,7 @@ export type CachedAuthUser = Pick<
   | 'premium_expiry'
   | 'is_admin'
   | 'has_alpaca_keys'
+  | 'hide_dollars'
   | 'ai_strategy_builder_enabled'
   | 'payments_count'
 >;
@@ -70,6 +72,7 @@ function writeCachedAuthUser(user: User | null): void {
       return;
     }
     const snapshot: CachedAuthUser = {
+      id: user.id,
       email: user.email,
       full_name: user.full_name,
       avatar_url: user.avatar_url,
@@ -77,6 +80,7 @@ function writeCachedAuthUser(user: User | null): void {
       premium_expiry: user.premium_expiry,
       is_admin: user.is_admin,
       has_alpaca_keys: user.has_alpaca_keys,
+      hide_dollars: user.hide_dollars,
       ai_strategy_builder_enabled: user.ai_strategy_builder_enabled,
       payments_count: user.payments_count,
     };

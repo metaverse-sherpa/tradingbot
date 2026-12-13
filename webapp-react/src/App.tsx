@@ -39,8 +39,11 @@ const PageLoader = () => (
 );
 
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
-  const { isAuthenticated, isLoading } = useAuthStore();
+  const { isAuthenticated, isLoading, cachedUser } = useAuthStore();
   const location = useLocation();
+
+  // Render immediately from cached session while Firebase + /api/auth/sync validate in background
+  if (isLoading && cachedUser) return <>{children}</>;
 
   if (isLoading) return <PageLoader />;
   

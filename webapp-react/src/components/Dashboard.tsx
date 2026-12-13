@@ -11,23 +11,24 @@ import SharePnLModal from './SharePnLModal';
 import { isStockMarketOpen } from '../utils/market';
 
 const Dashboard: React.FC = () => {
-  const { user } = useAuthStore();
-  const isPremium = Boolean(user?.is_premium) || ((user?.premium_expiry || 0) > Date.now() / 1000);
+  const { user, cachedUser, isAuthenticated } = useAuthStore();
+  const activeUser = user || cachedUser;
+  const isPremium = Boolean(activeUser?.is_premium) || ((activeUser?.premium_expiry || 0) > Date.now() / 1000);
   const [revealValues, setRevealValues] = useState(false);
-  const hideDollars = user?.hide_dollars && !revealValues;
+  const hideDollars = activeUser?.hide_dollars && !revealValues;
 
   const togglePrivacy = () => {
-    if (user?.hide_dollars) {
+    if (activeUser?.hide_dollars) {
       setRevealValues(!revealValues);
     }
   };
 
-  const privacyClasses = user?.hide_dollars 
+  const privacyClasses = activeUser?.hide_dollars 
     ? (hideDollars ? 'blur-md opacity-70 select-none cursor-pointer' : 'cursor-pointer hover:opacity-80 transition-opacity') 
     : '';
 
   const navigate = useNavigate();
-  const dashCacheKey = user?.id ? `dashboard_cache_v1_${user.id}` : null;
+  const dashCacheKey = activeUser?.id ? `dashboard_cache_v1_${activeUser.id}` : null;
   const cachedDash = React.useMemo(() => {
     if (!dashCacheKey) return null;
     try {
@@ -146,6 +147,7 @@ const Dashboard: React.FC = () => {
   }, [openTrades.length]);
 
   useEffect(() => {
+    if (!isAuthenticated) return;
     // If we hydrated instantly from cache, refresh silently in the background
     fetchData(false, Boolean(cachedDash?.stockData));
     
@@ -156,7 +158,7 @@ const Dashboard: React.FC = () => {
       }
     }, 15 * 60 * 1000);
     return () => clearInterval(interval);
-  }, []);
+  }, [isAuthenticated]);
 
   const fetchOpenTrades = async (bypassCache = false, isBackground = false) => {
     if (!isBackground && (bypassCache || openTrades.length === 0)) setOpenTradesLoading(true);
@@ -311,7 +313,7 @@ const Dashboard: React.FC = () => {
               {loading ? <Loader2 className="animate-spin text-gray-500 size-6" /> : hideDollars ? '$***,***.**' : `$${data.bal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
             </div>
             {!loading && (
-              <p onClick={togglePrivacy} className={`cursor-pointer font-mono font-bold ${data.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'} ${user?.hide_dollars ? 'hover:opacity-80 transition-opacity' : ''} ${hideDollars ? 'text-2xl md:text-3xl' : ''}`}>
+              <p onClick={togglePrivacy} className={`cursor-pointer font-mono font-bold ${data.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'} ${activeUser?.hide_dollars ? 'hover:opacity-80 transition-opacity' : ''} ${hideDollars ? 'text-2xl md:text-3xl' : ''}`}>
                 {data.pnl >= 0 ? '+' : ''}{data.pnl_pct}% 
                 {hideDollars ? (
                   <span className="text-sm md:text-base text-gray-500 font-normal ml-1 blur-sm opacity-70 select-none pointer-events-none">(+***,***.**)</span>
@@ -647,7 +649,7 @@ const Dashboard: React.FC = () => {
     <div className="flex-1 w-full flex flex-col">
       {/* Centered focused single-column or clean grid */}
       <div className="w-full max-w-4xl mx-auto">
-        {!user?.has_alpaca_keys ? renderFreeColumn() : renderActiveColumn(stockData, stockSignalCount)}
+        {!activeUser?.has_alpaca_keys ? renderFreeColumn() : renderActiveColumn(stockData, stockSignalCount)}
       </div>
 
       {shareTrade && (

@@ -8,7 +8,7 @@ import os
 RESPONSE_CACHE_LOCK = threading.Lock()
 CACHE_TTL_SECONDS = 60  # Cache for 60 seconds
 _L1_MAX_ITEMS = 500
-_L1_TTL_CAP = 10.0  # Keep L1 short so multi-worker invalidations stay fresh
+_L1_TTL_CAP = 300.0  # Single worker: keep L1 warm to avoid redundant SQLite reads
 
 CACHE_DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "api_cache.db")
 
@@ -107,6 +107,39 @@ class SqliteSharedCache:
             print(f"Error reading from cache: {e}")
         return default
 
+    def get_with_stale(self, key, default=(0, None)):
+        """Returns (expiry, data, is_fresh) — serves expired data if still in DB for stale-while-revalidate."""
+        skey = self._serialize_key(key)
+        now = time.time()
+
+        with self._l1_lock:
+            l1_entry = self._l1.get(skey)
+            if l1_entry is not None:
+                l1_exp, full_exp, data = l1_entry
+                if now < l1_exp and now < full_exp:
+                    return (full_exp, data, True)
+                if data is not None and now >= full_exp:
+                    return (full_exp, data, False)
+
+        try:
+            conn = self._get_conn()
+            c = conn.cursor()
+            c.execute("SELECT expiry, data FROM SharedResponseCache WHERE cache_key = ?", (skey,))
+            row = c.fetchone()
+            if row:
+                expiry = row[0]
+                data = json.loads(row[1])
+                is_fresh = now < expiry
+                if is_fresh:
+                    with self._l1_lock:
+                        if len(self._l1) >= _L1_MAX_ITEMS:
+                            self._l1.clear()
+                        self._l1[skey] = (min(expiry, now + _L1_TTL_CAP), expiry, data)
+                return (expiry, data, is_fresh)
+        except Exception as e:
+            print(f"Error reading stale cache: {e}")
+        return (default[0], default[1], False)
+
     def __getitem__(self, key):
         return self.get(key, default=(0, None))
 
@@ -127,7 +160,8 @@ class SqliteSharedCache:
             """, (skey, expiry, json.dumps(data)))
             self._write_count += 1
             if self._write_count % 100 == 0:
-                conn.execute("DELETE FROM SharedResponseCache WHERE expiry < ?", (now,))
+                # Keep expired entries for up to 24h so stale-while-revalidate can serve them
+                conn.execute("DELETE FROM SharedResponseCache WHERE expiry < ?", (now - 86400,))
             conn.commit()
         except Exception as e:
             print(f"Error writing to cache: {e}")

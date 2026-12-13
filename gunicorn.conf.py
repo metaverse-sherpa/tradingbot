@@ -5,13 +5,12 @@ import multiprocessing
 bind = "127.0.0.1:5001"
 
 # Worker configuration (tuned for e2-micro — 1 GB RAM)
-# 2 workers × 4 threads = 8 concurrent requests; preload_app shares read-only pages via CoW
-# NOTE: With preload_app = True, SIGHUP (`systemctl reload`) does NOT reload Python code;
-# deploys must use `systemctl restart webapi`.
-workers = 2
+# 1 worker × 6 threads = 6 concurrent requests without duplicating Python/DB RAM (~200-300 MB saved)
+# Also eliminates multi-worker SQLite cache lock contention on data/api_cache.db.
+workers = 1
 worker_class = "gthread"
-threads = 4
-preload_app = True
+threads = 6
+preload_app = False
 
 # Timeout settings (seconds)
 # Max time a worker is allowed to process a single request before Gunicorn restarts it.

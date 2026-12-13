@@ -2,14 +2,14 @@ import os
 import sys
 import time
 import json
+import math
 import asyncio
 import threading
 import sqlite3
 import requests
-import pandas as pd
-import numpy as np
 import logging
 logging.getLogger('matplotlib.font_manager').setLevel(logging.ERROR)
+logger = logging.getLogger(__name__)
 
 BINANCE_SESSION = requests.Session()
 
@@ -20,7 +20,6 @@ from flask import Blueprint, request, jsonify, make_response, g, send_file, redi
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 import database
 import utils_gcp
-import media_gen
 def is_us_market_open():
     """Checks if the US stock market is currently open (9:30 AM - 4:00 PM Eastern Time, Monday-Friday)."""
     import datetime
@@ -88,6 +87,12 @@ SIGNALS_ACTIVE_UPDATING_LOCK = threading.RLock()
 # Module-level variable to prevent concurrent background updates for free stats
 STATS_FREE_UPDATING = False
 STATS_FREE_UPDATING_LOCK = threading.RLock()
+
+# Per-key guards for stale-while-revalidate background refreshes
+_STATS_UPDATING = set()
+_STATS_UPDATING_LOCK = threading.Lock()
+_BAL_HIST_UPDATING = set()
+_BAL_HIST_UPDATING_LOCK = threading.Lock()
 
 def _get_telegram_user(web_user):
     """If the web user has linked a Telegram chat ID, load the bot's User record."""
@@ -286,24 +291,38 @@ def get_balance():
 
 def get_stats_internal(user, segment=None, bypass_cache=False):
     user_id = user["id"]
-    
-    # Check cache BEFORE loading user credentials from DB!
     now = time.time()
     cache_key = ("stats", user_id, segment)
     db_has_open = bool(user.get("has_open_positions"))
-    with RESPONSE_CACHE_LOCK:
-        if not bypass_cache and cache_key in RESPONSE_CACHE:
-            expiry, cached_data = RESPONSE_CACHE[cache_key]
-            
-            # Check if cache matches the DB's has_open_positions state (which only tracks Crypto)
+
+    # Stale-while-revalidate fast path (no global lock held across SQLite/DB I/O)
+    if not bypass_cache:
+        expiry, cached_data, is_fresh = RESPONSE_CACHE.get_with_stale(cache_key)
+        if cached_data is not None:
             if segment == 'stock':
-                is_stale = False
+                is_stale_crypto = False
             else:
                 cache_crypto_open = cached_data.get("crypto", {}).get("open_positions", 0) > 0
-                is_stale = db_has_open != cache_crypto_open
-            
-            if now < expiry and not is_stale:
+                is_stale_crypto = db_has_open != cache_crypto_open
+
+            if is_fresh and not is_stale_crypto:
                 return cached_data
+
+            # Serve stale stats immediately and refresh in background
+            def _bg_refresh_stats(u_copy=dict(user), seg=segment, ckey=cache_key):
+                try:
+                    get_stats_internal(u_copy, seg, bypass_cache=True)
+                except Exception as e:
+                    logger.debug(f"Background stats refresh error: {e}")
+                finally:
+                    with _STATS_UPDATING_LOCK:
+                        _STATS_UPDATING.discard(ckey)
+
+            with _STATS_UPDATING_LOCK:
+                if cache_key not in _STATS_UPDATING:
+                    _STATS_UPDATING.add(cache_key)
+                    threading.Thread(target=_bg_refresh_stats, daemon=True).start()
+            return cached_data
 
     tg_user = _get_telegram_user(user) or user
     
@@ -338,20 +357,29 @@ def get_stats_internal(user, segment=None, bypass_cache=False):
     stock_wins = 0
     stock_losses = 0
     
-    stock_api_key = tg_user.get("alpaca_api_key")
-    stock_api_secret = tg_user.get("alpaca_api_secret")
+    stock_api_key = merged_user.get("alpaca_api_key")
+    stock_api_secret = merged_user.get("alpaca_api_secret")
     stock_fetch_succeeded = False
 
     if (not segment or segment == 'stock') and stock_api_key and stock_api_secret:
-        def fetch_stock_stats():
+        try:
             eq = 0.0
-            start_eq = tg_user.get("alpaca_start_equity") or user.get("alpaca_start_equity")
+            start_eq = merged_user.get("alpaca_start_equity")
             unreal = 0.0
             open_c = 0
 
-            # Fetch /v2/account and /v2/positions concurrently for fast response
-            f_acc = THREAD_POOL.submit(database.make_alpaca_request, tg_user, "GET", "/v2/account")
-            f_pos = THREAD_POOL.submit(database.make_alpaca_request, tg_user, "GET", "/v2/positions")
+            # Reuse fresh cached open_trades if available to avoid duplicate Alpaca /v2/positions call
+            cached_open_trades = None
+            if not bypass_cache:
+                for ot_seg in (None, 'stock'):
+                    _, ot_data, ot_fresh = RESPONSE_CACHE.get_with_stale(("open_trades", user_id, ot_seg))
+                    if ot_fresh and isinstance(ot_data, list):
+                        cached_open_trades = [t for t in ot_data if t.get("type") == "stock" and not str(t.get("id", "")).startswith("local-")]
+                        break
+
+            # Direct concurrent submit (no redundant outer run_with_timeout thread layer)
+            f_acc = THREAD_POOL.submit(database.make_alpaca_request, merged_user, "GET", "/v2/account")
+            f_pos = None if cached_open_trades is not None else THREAD_POOL.submit(database.make_alpaca_request, merged_user, "GET", "/v2/positions")
 
             acc = f_acc.result(timeout=8.0)
             if acc:
@@ -359,7 +387,7 @@ def get_stats_internal(user, segment=None, bypass_cache=False):
 
             if not start_eq:
                 try:
-                    portfolio_hist = database.make_alpaca_request(tg_user, "GET", "/v2/account/portfolio/history", params={"period": "all", "timeframe": "1D"})
+                    portfolio_hist = database.make_alpaca_request(merged_user, "GET", "/v2/account/portfolio/history", params={"period": "all", "timeframe": "1D"})
                     if portfolio_hist and portfolio_hist.get("base_value") is not None:
                         start_eq = float(portfolio_hist["base_value"])
                     elif portfolio_hist and portfolio_hist.get("equity") and len(portfolio_hist["equity"]) > 0:
@@ -374,30 +402,35 @@ def get_stats_internal(user, segment=None, bypass_cache=False):
                     try:
                         with database.db_session() as conn:
                             c = conn.cursor()
-                            if tg_user.get("telegram_chat_id"):
-                                c.execute("UPDATE Users SET alpaca_start_equity = ? WHERE telegram_chat_id = ?", (start_eq, tg_user["telegram_chat_id"]))
+                            if merged_user.get("telegram_chat_id"):
+                                c.execute("UPDATE Users SET alpaca_start_equity = ? WHERE telegram_chat_id = ?", (start_eq, merged_user["telegram_chat_id"]))
                             c.execute("UPDATE WebUsers SET alpaca_start_equity = ? WHERE id = ?", (start_eq, user_id))
                             conn.commit()
                     except Exception as db_save_err:
                         print(f"Error saving alpaca_start_equity: {db_save_err}")
 
-            positions = f_pos.result(timeout=8.0)
-            if isinstance(positions, list):
-                open_c = len(positions)
-                unreal = sum(float(p.get("unrealized_pl", 0) or p.get("unrealized_intraday_pl", 0) or 0) for p in positions)
+            if cached_open_trades is not None:
+                open_c = len(cached_open_trades)
+                unreal = sum(float(t.get("unrealized_pnl", 0) or 0) for t in cached_open_trades)
+            elif f_pos is not None:
+                positions = f_pos.result(timeout=8.0)
+                if isinstance(positions, list):
+                    open_c = len(positions)
+                    unreal = sum(float(p.get("unrealized_pl", 0) or p.get("unrealized_intraday_pl", 0) or 0) for p in positions)
 
-            return eq, float(start_eq or eq or 10000.0), unreal, open_c, bool(acc and eq > 0)
-
-        stock_stats_fallback = (stock_equity, stock_start_equity, stock_unrealized, stock_open_count, False)
-        stock_equity, stock_start_equity, stock_unrealized, stock_open_count, stock_fetch_succeeded = run_with_timeout(
-            fetch_stock_stats, 10.0, stock_stats_fallback
-        )
+            stock_equity = eq
+            stock_start_equity = float(start_eq or eq or 10000.0)
+            stock_unrealized = unreal
+            stock_open_count = open_c
+            stock_fetch_succeeded = bool(acc and eq > 0)
+        except Exception as e:
+            logger.debug(f"fetch_stock_stats error: {e}")
 
     # Calculate stock growth from starting base
     stock_overall_pnl = stock_equity - stock_start_equity
     stock_overall_pnl_pct = round((stock_overall_pnl / stock_start_equity) * 100, 2) if stock_start_equity > 0 else 0.0
 
-    # Compute accurate Win/Loss stats from AlpacaActiveTrades (avoids broken 100-order FIFO mismatch on Alpaca /v2/orders)
+    # Compute accurate Win/Loss stats from AlpacaActiveTrades in a single query
     if not segment or segment == 'stock':
         if tg_user.get("telegram_chat_id"):
             trade_chat_id = int(tg_user["telegram_chat_id"])
@@ -407,10 +440,15 @@ def get_stats_internal(user, segment=None, bypass_cache=False):
         try:
             with database.db_session() as conn:
                 c = conn.cursor()
-                c.execute("SELECT COUNT(*) FROM AlpacaActiveTrades WHERE telegram_chat_id = ? AND status = 'closed' AND pnl_raw > 0", (trade_chat_id,))
-                stock_wins = c.fetchone()[0] or 0
-                c.execute("SELECT COUNT(*) FROM AlpacaActiveTrades WHERE telegram_chat_id = ? AND status = 'closed' AND pnl_raw <= 0", (trade_chat_id,))
-                stock_losses = c.fetchone()[0] or 0
+                c.execute(
+                    "SELECT COALESCE(SUM(CASE WHEN pnl_raw > 0 THEN 1 ELSE 0 END), 0), "
+                    "COALESCE(SUM(CASE WHEN pnl_raw <= 0 THEN 1 ELSE 0 END), 0) "
+                    "FROM AlpacaActiveTrades WHERE telegram_chat_id = ? AND status = 'closed'",
+                    (trade_chat_id,)
+                )
+                row = c.fetchone()
+                stock_wins = int(row[0] or 0) if row else 0
+                stock_losses = int(row[1] or 0) if row else 0
                 stock_closed_count = stock_wins + stock_losses
         except Exception:
             stock_wins = 0
@@ -607,34 +645,25 @@ def get_free_stats_internal(bypass_cache=False, user_risk=2.0):
 def get_active_signals_internal(bypass_cache=False):
     global SIGNALS_ACTIVE_UPDATING
     cache_key = "signals_active"
-    now = time.time()
     legacy_strats = {"Mean Reversion Scalper", "Valkyrie Elite Scalper"}
-    
-    # Quick lock check: If we have cached active signals, return them
-    if not bypass_cache:
-        with RESPONSE_CACHE_LOCK:
-            if cache_key in RESPONSE_CACHE:
-                expiry, cached_data = RESPONSE_CACHE[cache_key]
-                if now < expiry:
-                    disabled = database.get_disabled_strategies()
-                    filtered_data = [s for s in cached_data if s.get("strategy") not in disabled and s.get("strategy") not in legacy_strats]
-                    return filtered_data
-                
+
+    # Single lock-free cache check (never call DB while holding RESPONSE_CACHE_LOCK)
+    _, cached_data, is_fresh = RESPONSE_CACHE.get_with_stale(cache_key)
+    if not bypass_cache and cached_data is not None and is_fresh:
+        disabled = database.get_disabled_strategies()
+        return [s for s in cached_data if s.get("strategy") not in disabled and s.get("strategy") not in legacy_strats]
+
     # Cache is empty, expired, or force refresh requested. Trigger background update if not running.
     with SIGNALS_ACTIVE_UPDATING_LOCK:
-        is_updating = SIGNALS_ACTIVE_UPDATING
-        if not is_updating:
+        if not SIGNALS_ACTIVE_UPDATING:
             SIGNALS_ACTIVE_UPDATING = True
-            threading.Thread(target=_update_active_signals_cache).start()
-            
+            threading.Thread(target=_update_active_signals_cache, daemon=True).start()
+
     # If the cache had expired data, return it immediately while it refreshes in the background
-    with RESPONSE_CACHE_LOCK:
-        if cache_key in RESPONSE_CACHE:
-            expiry, cached_data = RESPONSE_CACHE[cache_key]
-            disabled = database.get_disabled_strategies()
-            filtered_data = [s for s in cached_data if s.get("strategy") not in disabled and s.get("strategy") not in legacy_strats]
-            return filtered_data
-            
+    if cached_data is not None:
+        disabled = database.get_disabled_strategies()
+        return [s for s in cached_data if s.get("strategy") not in disabled and s.get("strategy") not in legacy_strats]
+
     # Fallback query if no cache exists
     with database.db_session() as conn:
         c = conn.cursor()
@@ -653,11 +682,23 @@ def get_balance_history_internal(user_id, bypass_cache=False):
     cache_key = ("balance_history", user_id)
     now = time.time()
     if not bypass_cache:
-        with RESPONSE_CACHE_LOCK:
-            if cache_key in RESPONSE_CACHE:
-                expiry, cached_hist = RESPONSE_CACHE[cache_key]
-                if now < expiry:
-                    return cached_hist
+        _, cached_hist, is_fresh = RESPONSE_CACHE.get_with_stale(cache_key)
+        if cached_hist is not None:
+            if is_fresh:
+                return cached_hist
+            def _bg_refresh_hist(uid=user_id, ckey=cache_key):
+                try:
+                    get_balance_history_internal(uid, bypass_cache=True)
+                except Exception as e:
+                    logger.debug(f"Background balance_history refresh error: {e}")
+                finally:
+                    with _BAL_HIST_UPDATING_LOCK:
+                        _BAL_HIST_UPDATING.discard(ckey)
+            with _BAL_HIST_UPDATING_LOCK:
+                if cache_key not in _BAL_HIST_UPDATING:
+                    _BAL_HIST_UPDATING.add(cache_key)
+                    threading.Thread(target=_bg_refresh_hist, daemon=True).start()
+            return cached_hist
 
     with database.db_session() as conn:
         c = conn.cursor()
@@ -677,8 +718,7 @@ def get_balance_history_internal(user_id, bypass_cache=False):
             "stock": stock
         })
 
-    with RESPONSE_CACHE_LOCK:
-        RESPONSE_CACHE[cache_key] = (now + 900, history)
+    RESPONSE_CACHE[cache_key] = (now + 900, history)
     return history
 
 @trades_bp.route('/api/user/dashboard-summary', methods=['GET'])
@@ -687,11 +727,15 @@ def get_dashboard_summary():
     user = g.user
     bypass_cache = request.args.get("bypass_cache", "false").lower() == "true"
     user_risk = float(user.get("stock_risk_pct") or 2.0)
-    has_alpaca = bool(user.get("alpaca_api_key") and user.get("alpaca_api_secret"))
+    tg_user = _get_telegram_user(user)
+    has_alpaca = bool(
+        (user.get("alpaca_api_key") and user.get("alpaca_api_secret"))
+        or (tg_user and tg_user.get("alpaca_api_key") and tg_user.get("alpaca_api_secret"))
+    )
 
     # Execute only necessary US Equities I/O calls concurrently:
     # - Derive stock_balance directly from stock_stats (avoids duplicate Alpaca /v2/account call)
-    # - Skip free_stats when user already has Alpaca linked (unused on linked dashboard)
+    # - Skip free_stats when user already has Alpaca linked (WebUsers OR Telegram Users)
     f_stock_stats = THREAD_POOL.submit(get_stats_internal, user, 'stock', bypass_cache)
     f_bal_hist = THREAD_POOL.submit(get_balance_history_internal, user["id"], bypass_cache)
     f_active_sigs = THREAD_POOL.submit(get_active_signals_internal, bypass_cache)
@@ -1420,6 +1464,8 @@ def get_chart(filename):
 @trades_bp.route('/api/backtest/run', methods=['POST'])
 @require_auth
 def run_backtest():
+    import pandas as pd
+    import numpy as np
     data = request.json or {}
     strategy = data.get("strategy", "Mean Reversion Scalper")
     capital = float(data.get("capital", 10000.0))
@@ -1813,7 +1859,7 @@ def _update_active_signals_cache():
                             import yfinance as yf
                             ticker = yf.Ticker(sym)
                             info = ticker.fast_info
-                            if 'lastPrice' in info and info['lastPrice'] is not None and not np.isnan(info['lastPrice']):
+                            if 'lastPrice' in info and info['lastPrice'] is not None and not math.isnan(info['lastPrice']):
                                 prices[sym] = float(info['lastPrice'])
                             else:
                                 hist = ticker.history(period="1d")
@@ -2124,6 +2170,7 @@ def get_free_stats():
 @trades_bp.route('/api/share/card', methods=['GET'])
 @require_auth
 def share_card():
+    import media_gen
     card_type = request.args.get("type", "stats") # stats, trade, signal
     user = g.user
     ref_id = user.get("telegram_chat_id") or user.get("id")
@@ -2451,6 +2498,7 @@ CHART_MAX_CACHE_SIZE = 200
 
 def _fetch_stock_chart_ohlcv(symbol):
     """Fast, timeout-bounded daily OHLCV loader for stock charts: MemCache -> SQLite -> Alpaca Bars -> yfinance (5s cap)."""
+    import pandas as pd
     sym = str(symbol or "").strip().upper()
     now_ts = time.time()
     cached = CHART_OHLCV_CACHE.get(sym)
@@ -2582,6 +2630,7 @@ def get_trade_ohlcv():
 
 @trades_bp.route('/api/trades/chart', methods=['GET'])
 def get_trade_chart():
+    import pandas as pd
     symbol = request.args.get("symbol")
     try:
         entry = float(request.args.get("entry", 0.0))
