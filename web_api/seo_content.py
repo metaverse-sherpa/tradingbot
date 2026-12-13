@@ -18,6 +18,7 @@ PUBLIC_ROUTES = [
     {"path": "/pricing", "priority": "0.8", "changefreq": "weekly"},
     {"path": "/faq", "priority": "0.8", "changefreq": "weekly"},
     {"path": "/guides", "priority": "0.9", "changefreq": "weekly"},
+    {"path": "/tools/position-size-calculator", "priority": "0.8", "changefreq": "monthly"},
 ]
 
 GUIDES = [

@@ -25,6 +25,7 @@ const PublicFaqPage = React.lazy(() => import('./components/PublicFaqPage'));
 const PublicPricingPage = React.lazy(() => import('./components/PublicPricingPage'));
 const GuidesIndexPage = React.lazy(() => import('./components/GuidesPage').then(m => ({ default: m.GuidesIndexPage })));
 const GuideDetailPage = React.lazy(() => import('./components/GuidesPage').then(m => ({ default: m.GuideDetailPage })));
+const PositionSizeCalculatorPage = React.lazy(() => import('./components/PositionSizeCalculatorPage'));
 import api from './lib/api';
 import { useAuthStore, hasCachedAuthSession } from './store/useStore';
 
@@ -226,6 +227,7 @@ const App: React.FC = () => {
             <Route path="faq" element={<PublicFaqPage />} />
             <Route path="guides" element={<GuidesIndexPage />} />
             <Route path="guides/:slug" element={<GuideDetailPage />} />
+            <Route path="tools/position-size-calculator" element={<PositionSizeCalculatorPage />} />
             <Route path="dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
             <Route path="settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
             <Route path="stats" element={<Navigate to="/signals" replace />} />

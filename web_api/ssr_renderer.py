@@ -245,6 +245,30 @@ def generate_ssr_html(path: str) -> str:
         )
         body_html = f"<h1>Automated Stock Trading Bot Guides</h1><p>{esc(description)}</p>{cards}"
 
+    elif clean_path == "/tools/position-size-calculator":
+        title = "Stock Position Size & Risk Calculator (2% Rule) | Metaverse Sherpa"
+        description = "Free stock position size and risk management calculator for US equities traders. Calculate exact share count, dollar risk, and reward-to-risk ratio."
+        schemas.append(
+            {
+                "@context": "https://schema.org",
+                "@type": "WebApplication",
+                "name": "Metaverse Sherpa Stock Position Size & Risk Calculator",
+                "applicationCategory": "FinanceApplication",
+                "operatingSystem": "Web",
+                "url": canonical,
+                "offers": {"@type": "Offer", "price": "0.00", "priceCurrency": "USD"},
+            }
+        )
+        body_html = f"""
+        <h1>Stock Position Size &amp; Risk Calculator (2% Rule)</h1>
+        <p>{esc(description)}</p>
+        <section>
+          <h2>Position Sizing Formula</h2>
+          <p><strong>Shares = floor((Account Equity × Risk %) ÷ |Entry Price − Stop-Loss Price|)</strong>, capped by available buying power.</p>
+          <p>Metaverse Sherpa automates this exact fixed-percentage position sizing and bracket order routing on <a href="{APP_ORIGIN}/strategies/sherpa-velocity">Sherpa Velocity Pullback</a> via Alpaca Securities.</p>
+        </section>
+        """
+
     elif clean_path.startswith("/guides/"):
         slug = clean_path.split("/guides/", 1)[1].strip("/")
         guide = get_guide_by_slug(slug)

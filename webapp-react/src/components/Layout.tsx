@@ -289,6 +289,7 @@ const Layout: React.FC = () => {
                 <Link to="/pricing" className="hover:text-cyan-400 transition-colors">Pricing</Link>
                 <Link to="/faq" className="hover:text-cyan-400 transition-colors">FAQ</Link>
                 <Link to="/guides" className="hover:text-cyan-400 transition-colors">Guides</Link>
+                <Link to="/tools/position-size-calculator" className="hover:text-cyan-400 transition-colors">Position Size Calculator</Link>
                 <a href="https://metaversesherpa.io/privacy-policy.html" target="_blank" rel="noopener noreferrer" className="hover:text-cyan-400 transition-colors">Privacy Policy</a>
                 <a href="https://metaversesherpa.io/risk-disclosure.html" target="_blank" rel="noopener noreferrer" className="hover:text-cyan-400 transition-colors">Risk Disclosure</a>
                 <button type="button" onClick={openConsentBanner} className="hover:text-cyan-400 transition-colors underline">Analytics Preferences</button>
