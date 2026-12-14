@@ -1770,6 +1770,13 @@ def run_backtest():
             if strategy == "Sherpa Velocity Pullback":
                 engine_strategy = "Velocity_Pullback"
                 
+            slippage_per_side_pct = data.get("slippage_pct")
+            try:
+                eff_fee_rate = float(slippage_per_side_pct) / 100.0 if slippage_per_side_pct is not None else 0.0005
+                eff_fee_rate = max(0.0, min(0.02, eff_fee_rate))
+            except (ValueError, TypeError):
+                eff_fee_rate = 0.0005
+
             best_params = {
                 "rsi_period": 4,
                 "rsi_entry": 26,
@@ -1779,7 +1786,7 @@ def run_backtest():
                 "long_only": True,
                 "mode": "LONG",
                 "leverage": 1.0,
-                "fee_rate": 0.0,
+                "fee_rate": eff_fee_rate,  # 0.05% per side (0.10% RT) realistic market-open slippage ($0 commission)
                 "rr_ratio": 1.6
             }
             if engine_strategy == "Velocity_Pullback":
