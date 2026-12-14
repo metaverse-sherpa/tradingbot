@@ -535,24 +535,72 @@ def get_stats():
     data = get_stats_internal(user, segment, bypass_cache)
     return jsonify(data), 200
 
-def simulate_theoretical_portfolio(closed_trades, starting_balance=1000.0, risk_pct=2.0):
-    """Replay closed TheoreticalTrades chronologically from $1,000 starting equity with 1x cash-account cap & compounding."""
+def simulate_theoretical_portfolio_detailed(
+    closed_trades,
+    open_trades=None,
+    starting_balance=1000.0,
+    risk_pct=2.0,
+    leverage=1.0,
+):
+    """
+    Chronologically replay closed and open TheoreticalTrades from starting_balance
+    with a strict concurrent cash/buying-power cap (default 1.0x cash account)
+    and proper realization on close_time.
+
+    Returns (realized_pct, unrealized_pct).
+    """
+    from collections import defaultdict
+    from datetime import datetime, timezone
+
     equity = float(starting_balance)
     r_pct = float(risk_pct) if risk_pct and float(risk_pct) > 0 else 2.0
-    for tr in closed_trades or []:
+    lev = float(leverage) if leverage and float(leverage) > 0 else 1.0
+
+    opens_by_day = defaultdict(list)
+    closes_by_day = defaultdict(list)
+    days_set = set()
+
+    def _day_key(ts, fallback_idx):
+        try:
+            ts_int = int(ts or 0)
+            if ts_int > 0:
+                return datetime.fromtimestamp(ts_int, timezone.utc).strftime("%Y-%m-%d")
+        except Exception:
+            pass
+        return f"0000-00-{fallback_idx:06d}"
+
+    for idx, tr in enumerate(closed_trades or []):
+        tid = ("c", tr.get("id", idx))
+        o_day = _day_key(tr.get("open_time"), idx)
+        c_day = _day_key(tr.get("close_time") or tr.get("open_time"), idx)
+        opens_by_day[o_day].append((tid, tr))
+        closes_by_day[c_day].append((tid, tr))
+        days_set.add(o_day)
+        days_set.add(c_day)
+
+    open_lookup = {}
+    for idx, tr in enumerate(open_trades or []):
+        tid = ("o", tr.get("id", idx))
+        o_day = _day_key(tr.get("open_time"), 900000 + idx)
+        opens_by_day[o_day].append((tid, tr))
+        days_set.add(o_day)
+        open_lookup[tid] = tr
+
+    deployed = 0.0
+    pos_map = {}
+
+    def _settle_trade(tid, tr):
+        nonlocal equity, deployed
+        pos_notional = pos_map.pop(tid)
+        deployed = max(0.0, deployed - pos_notional)
         entry = float(tr.get("entry_price") or 0.0)
         tp = float(tr.get("tp_price") or 0.0)
         sl = float(tr.get("sl_price") or 0.0)
         pnl_pct_val = float(tr.get("pnl_pct") or 0.0)
-        if entry <= 0 or equity <= 0:
-            continue
         side = str(tr.get("side") or "LONG").upper()
         is_short = side in ("SHORT", "SELL", "S")
-        sl_dist = abs(entry - sl) / entry if sl > 0 else 0.07
+        sl_dist = abs(entry - sl) / entry if (entry > 0 and sl > 0) else 0.07
         sl_dist = max(0.01, min(0.50, sl_dist))
-        risk_dollars = equity * (r_pct / 100.0)
-        # Cap position notional at 1x current equity (realistic cash account, no phantom leverage)
-        pos_notional = min(equity, risk_dollars / sl_dist)
 
         if pnl_pct_val != 0.0:
             ret_pct = pnl_pct_val / 100.0
@@ -566,7 +614,69 @@ def simulate_theoretical_portfolio(closed_trades, starting_balance=1000.0, risk_
                 ret_pct = 0.0
 
         equity += pos_notional * ret_pct
-    return round(((equity - starting_balance) / starting_balance) * 100.0, 2)
+
+    for day in sorted(days_set):
+        # 1. Settle trades closing today that were already open from prior days
+        same_day_closes = []
+        for tid, tr in closes_by_day.get(day, []):
+            if tid in pos_map:
+                _settle_trade(tid, tr)
+            else:
+                same_day_closes.append((tid, tr))
+
+        # 2. Allocate available buying power across today's new entries (strict concurrent cap)
+        cands = opens_by_day.get(day, [])
+        if cands and equity > 0:
+            avail_bp = max(0.0, equity * lev - deployed)
+            if avail_bp > 1e-6:
+                desired = []
+                for tid, tr in cands:
+                    entry = float(tr.get("entry_price") or 0.0)
+                    sl = float(tr.get("sl_price") or 0.0)
+                    if entry <= 0:
+                        continue
+                    sl_dist = abs(entry - sl) / entry if sl > 0 else 0.07
+                    sl_dist = max(0.01, min(0.50, sl_dist))
+                    want = min(equity * lev, (equity * (r_pct / 100.0)) / sl_dist)
+                    desired.append((tid, want))
+                total_want = sum(w for _, w in desired)
+                if total_want > 0:
+                    scale = min(1.0, avail_bp / total_want)
+                    for tid, want in desired:
+                        alloc = want * scale
+                        if alloc > 0:
+                            pos_map[tid] = alloc
+                            deployed += alloc
+
+        # 3. Settle any trade that opened and closed on the same day
+        for tid, tr in same_day_closes:
+            if tid in pos_map:
+                _settle_trade(tid, tr)
+
+    realized_pct = round(((equity - starting_balance) / starting_balance) * 100.0, 2)
+
+    unrealized_pnl = 0.0
+    for tid, tr in open_lookup.items():
+        alloc = pos_map.get(tid, 0.0)
+        entry = float(tr.get("entry_price") or 0.0)
+        current = float(tr.get("current_price") or entry)
+        if alloc <= 0 or entry <= 0:
+            continue
+        side = str(tr.get("side") or "LONG").upper()
+        is_short = side in ("SHORT", "SELL", "S")
+        ret_pct = ((entry - current) / entry) if is_short else ((current - entry) / entry)
+        unrealized_pnl += alloc * ret_pct
+
+    unrealized_pct = round((unrealized_pnl / equity) * 100.0, 2) if equity > 0 else 0.0
+    return realized_pct, unrealized_pct
+
+
+def simulate_theoretical_portfolio(closed_trades, starting_balance=1000.0, risk_pct=2.0):
+    """Replay closed TheoreticalTrades chronologically from $1,000 starting equity with strict 1x cash-account cap & compounding."""
+    realized_pct, _ = simulate_theoretical_portfolio_detailed(
+        closed_trades, open_trades=None, starting_balance=starting_balance, risk_pct=risk_pct, leverage=1.0
+    )
+    return realized_pct
 
 def format_stats_for_risk(raw_data, target_risk=2.0):
     if not raw_data or "strategies" not in raw_data:
@@ -577,13 +687,22 @@ def format_stats_for_risk(raw_data, target_risk=2.0):
     for s in raw_data.get("strategies", []):
         sc = dict(s)
         closed_replay = sc.pop("_closed_replay", None)
+        open_replay = sc.pop("_open_replay", None)
         if isinstance(closed_replay, list) and len(closed_replay) > 0:
-            sc["realized_pct"] = simulate_theoretical_portfolio(closed_replay, starting_balance=1000.0, risk_pct=eff_risk)
+            realized_pct, unrealized_pct = simulate_theoretical_portfolio_detailed(
+                closed_replay, open_trades=open_replay, starting_balance=1000.0, risk_pct=eff_risk, leverage=1.0
+            )
+            sc["realized_pct"] = realized_pct
+            if isinstance(open_replay, list):
+                sc["unrealized_pct"] = unrealized_pct
+            else:
+                base_unrealized = float(s.get("unrealized_pct") or 0.0)
+                sc["unrealized_pct"] = round(base_unrealized * scale, 2)
         else:
             base_realized = float(s.get("realized_pct") or 0.0)
             sc["realized_pct"] = round(base_realized * scale, 2)
-        base_unrealized = float(s.get("unrealized_pct") or 0.0)
-        sc["unrealized_pct"] = round(base_unrealized * scale, 2)
+            base_unrealized = float(s.get("unrealized_pct") or 0.0)
+            sc["unrealized_pct"] = round(base_unrealized * scale, 2)
         sc["risk_pct"] = eff_risk
         scaled_strategies.append(sc)
     return {
@@ -593,7 +712,7 @@ def format_stats_for_risk(raw_data, target_risk=2.0):
 
 def get_free_stats_internal(bypass_cache=False, user_risk=2.0):
     global STATS_FREE_UPDATING
-    cache_key = "stats_free_v2"
+    cache_key = "stats_free_v3"
     now = time.time()
     
     cached_data = None
@@ -2078,27 +2197,48 @@ def _update_free_stats_cache():
         for name in strategy_names:
             s_stats = database.get_theoretical_stats_by_strategy(name)
             closed_replay = database.get_closed_theoretical_trades_for_replay(name)
+            open_trades = strategy_open_trades[name]
+
+            open_replay = []
+            for t in open_trades:
+                sym = t.get("symbol") or ""
+                entry = float(t.get("entry_price") or 0.0)
+                current = float(live_prices.get(sym, entry) or entry)
+                open_replay.append({
+                    "id": int(t.get("id") or 0),
+                    "symbol": str(sym),
+                    "entry_price": entry,
+                    "sl_price": float(t.get("sl_price") or 0.0),
+                    "side": str(t.get("side") or "LONG"),
+                    "open_time": int(t.get("open_time") or 0),
+                    "current_price": current,
+                })
+
             if closed_replay:
-                realized_pct = simulate_theoretical_portfolio(closed_replay, starting_balance=starting_capital, risk_pct=2.0)
+                realized_pct, unrealized_pct = simulate_theoretical_portfolio_detailed(
+                    closed_replay,
+                    open_trades=open_replay,
+                    starting_balance=starting_capital,
+                    risk_pct=2.0,
+                    leverage=1.0,
+                )
             else:
                 realized_pct = (s_stats['cumulative_pnl'] / starting_capital) * 100
-            open_trades = strategy_open_trades[name]
-            
-            unrealized_pnl = 0.0
-            for t in open_trades:
-                sym = t['symbol']
-                entry = t['entry_price']
-                pos_size = t['position_size']
-                side = str(t['side']).lower()
-                current = live_prices.get(sym, entry)
-                
-                is_long = side in ['buy', 'long', 'l']
-                pnl_raw = current - entry if is_long else entry - current
-                pnl_val = pos_size * (pnl_raw / entry) if entry > 0 else 0.0
-                unrealized_pnl += pnl_val
-                
-            unrealized_pct = (unrealized_pnl / starting_capital) * 100
-            
+                unrealized_pnl = 0.0
+                for t in open_trades:
+                    sym = t['symbol']
+                    entry = t['entry_price']
+                    pos_size = t['position_size']
+                    side = str(t['side']).lower()
+                    current = live_prices.get(sym, entry)
+
+                    is_long = side in ['buy', 'long', 'l']
+                    pnl_raw = current - entry if is_long else entry - current
+                    pnl_val = pos_size * (pnl_raw / entry) if entry > 0 else 0.0
+                    unrealized_pnl += pnl_val
+
+                unrealized_pct = (unrealized_pnl / starting_capital) * 100
+
             stats_data.append({
                 "name": name,
                 "win_rate": s_stats['win_rate'],
@@ -2108,7 +2248,8 @@ def _update_free_stats_cache():
                 "unrealized_pct": unrealized_pct,
                 "active_count": len(open_trades),
                 "active_trades": [],
-                "_closed_replay": closed_replay
+                "_closed_replay": closed_replay,
+                "_open_replay": open_replay,
             })
 
         total_active = sum(s["active_count"] for s in stats_data)
@@ -2117,7 +2258,7 @@ def _update_free_stats_cache():
             "strategies": stats_data
         }
         
-        cache_key = "stats_free_v2"
+        cache_key = "stats_free_v3"
         with RESPONSE_CACHE_LOCK:
             RESPONSE_CACHE[cache_key] = (time.time() + 900, response_data)  # Cache for 15 minutes
         return response_data
