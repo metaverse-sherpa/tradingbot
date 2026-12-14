@@ -279,10 +279,49 @@ def run_backtest(data_dict, strategy_name, params, verbose=False, initial_cash=I
         sym_indices = {sym: {date: i for i, date in enumerate(df.index)} for sym, df in processed_data.items()}
         GLOBAL_SYM_INDICES_CACHE[processed_data_id] = sym_indices
     
-    # 2. Chronological Loop
+    # 2. Chronological Loop (4-phase daily execution: Open Exits -> Open Entries -> Intraday Exits -> EOD MTM)
+    leverage = params.get("leverage", 1.0)
+    mode = params.get("mode", "BOTH")
+
+    def _close_trade(sym, t, date, exit_price, exit_reason):
+        nonlocal cash
+        shares = t['shares']
+        t_type = t['type']
+        entry_price = t['entry_price']
+        if t_type == "LONG":
+            gross_pnl = (exit_price - entry_price) * shares
+            exit_value = exit_price * shares
+        else:
+            gross_pnl = (entry_price - exit_price) * shares
+            exit_value = exit_price * shares
+
+        fee = exit_value * fee_rate
+        net_pnl = gross_pnl - fee - t['entry_fee']
+
+        if t_type == "LONG":
+            cash += exit_value - fee
+        else:
+            cash -= (exit_value + fee)
+
+        trade_history.append({
+            "symbol": sym,
+            "type": t_type,
+            "entry_date": t['entry_date'],
+            "exit_date": date,
+            "entry_price": entry_price,
+            "exit_price": exit_price,
+            "shares": shares,
+            "net_pnl": net_pnl,
+            "pnl_pct": (net_pnl / t['notional']) * 100,
+            "reason": exit_reason,
+            "sl_dist": t.get("sl_dist", entry_price * 0.05)
+        })
+        if verbose:
+            print(f"📉 [{date.strftime('%Y-%m-%d')}] CLOSED {t_type} {sym}: Entry ${entry_price:.2f}, Exit ${exit_price:.2f} ({exit_reason}) | PnL: ${net_pnl:+.2f} ({net_pnl / t['notional']:+.2%})")
+
     for t_idx, date in enumerate(all_dates):
         
-        # --- PHASE A: UPDATE ACTIVE TRADES (INTRADAY CHECKING) ---
+        # --- PHASE 1: MARKET-OPEN EXITS (9:30 AM: Dynamic Exits & Gap-Open SL/TP) ---
         symbols_to_close = []
         for sym, t in active_trades.items():
             np_sym = numpy_data[sym]
@@ -291,23 +330,15 @@ def run_backtest(data_dict, strategy_name, params, verbose=False, initial_cash=I
                 continue
                 
             o = np_sym['open'][curr_idx]
-            h = np_sym['high'][curr_idx]
-            l = np_sym['low'][curr_idx]
-            c = np_sym['close'][curr_idx]
-            
             sl = t['sl']
             tp = t['tp']
-            shares = t['shares']
             t_type = t['type']
-            entry_price = t['entry_price']
             
             exited = False
             exit_price = None
             exit_reason = None
             
-            # LONG Exits
             if t_type == "LONG":
-                # Check for dynamic exit (RSI(2) > 70 or close > 5-day SMA)
                 if strategy_name == "Velocity_Pullback":
                     if curr_idx > 0:
                         prev_c = np_sym['close'][curr_idx - 1]
@@ -326,35 +357,15 @@ def run_backtest(data_dict, strategy_name, params, verbose=False, initial_cash=I
                             exit_reason = "DYNAMIC_EXIT"
                 
                 if not exited:
-                    # Check for gap open down below stop
                     if o <= sl:
                         exited = True
                         exit_price = o
                         exit_reason = "STOP_LOSS (GAP)"
-                    # Check for gap open up above target
                     elif o >= tp:
                         exited = True
                         exit_price = o
                         exit_reason = "TAKE_PROFIT (GAP)"
-                    # Check if both hit on the same day (conservative: assume SL hit first)
-                    elif l <= sl and h >= tp:
-                        exited = True
-                        exit_price = sl
-                        exit_reason = "STOP_LOSS (CONSERVATIVE)"
-                    # Check normal stop loss
-                    elif l <= sl:
-                        exited = True
-                        exit_price = sl
-                        exit_reason = "STOP_LOSS"
-                    # Check normal take profit
-                    elif h >= tp:
-                        exited = True
-                        exit_price = tp
-                        exit_reason = "TAKE_PROFIT"
-                    
-            # SHORT Exits
             elif t_type == "SHORT":
-                # Check for dynamic exit (RSI(2) < 30 or close < 5-day SMA)
                 if strategy_name == "Velocity_Pullback":
                     if curr_idx > 0:
                         prev_c = np_sym['close'][curr_idx - 1]
@@ -364,94 +375,165 @@ def run_backtest(data_dict, strategy_name, params, verbose=False, initial_cash=I
                             exited = True
                             exit_price = o
                             exit_reason = "DYNAMIC_EXIT"
-                                
                 if not exited:
-                    # Check for gap open up above stop
                     if o >= sl:
                         exited = True
                         exit_price = o
                         exit_reason = "STOP_LOSS (GAP)"
-                    # Check for gap open down below target
                     elif o <= tp:
                         exited = True
                         exit_price = o
                         exit_reason = "TAKE_PROFIT (GAP)"
-                    # Check if both hit on same day
-                    elif h >= sl and l <= tp:
-                        exited = True
-                        exit_price = sl
-                        exit_reason = "STOP_LOSS (CONSERVATIVE)"
-                    # Check normal stop loss
-                    elif h >= sl:
-                        exited = True
-                        exit_price = sl
-                        exit_reason = "STOP_LOSS"
-                    # Check normal take profit
-                    elif l <= tp:
-                        exited = True
-                        exit_price = tp
-                        exit_reason = "TAKE_PROFIT"
             
             if exited:
-                # Calculate gross and net PnL
-                if t_type == "LONG":
-                    gross_pnl = (exit_price - entry_price) * shares
-                    exit_value = exit_price * shares
-                else:
-                    gross_pnl = (entry_price - exit_price) * shares
-                    exit_value = exit_price * shares # Notional cost to buy back
-                    
-                fee = exit_value * fee_rate
-                net_pnl = gross_pnl - fee - t['entry_fee']
-                
-                # Reclaim / Deduct cash
-                if t_type == "LONG":
-                    cash += exit_value - fee
-                else:
-                    cash -= (exit_value + fee)
-                
-                trade_history.append({
-                    "symbol": sym,
-                    "type": t_type,
-                    "entry_date": t['entry_date'],
-                    "exit_date": date,
-                    "entry_price": entry_price,
-                    "exit_price": exit_price,
-                    "shares": shares,
-                    "net_pnl": net_pnl,
-                    "pnl_pct": (net_pnl / t['notional']) * 100,
-                    "reason": exit_reason,
-                    "sl_dist": t.get("sl_dist", entry_price * 0.05)
-                })
+                _close_trade(sym, t, date, exit_price, exit_reason)
                 symbols_to_close.append(sym)
-                
-                if verbose:
-                    print(f"📉 [{date.strftime('%Y-%m-%d')}] CLOSED {t_type} {sym}: Entry ${entry_price:.2f}, Exit ${exit_price:.2f} ({exit_reason}) | PnL: ${net_pnl:+.2f} ({net_pnl / t['notional']:+.2%})")
- 
-        # Delete closed trades
+
         for sym in symbols_to_close:
             active_trades.pop(sym)
-            
-        # --- PHASE B: CALCULATE CURRENT EQUITY ---
-        active_pnl = 0.0
-        active_notional = 0.0
+
+        # --- PHASE 2: MARKET-OPEN ENTRIES (9:30 AM: Open-Equity Sizing & Equal-Proportional Split) ---
+        # Calculate equity at today's OPEN (no EOD-close lookahead for sizing)
+        open_equity = cash
         for sym, t in active_trades.items():
             np_sym = numpy_data[sym]
             curr_idx = sym_indices[sym].get(date)
-            if curr_idx is not None:
-                close_price = np_sym['close'][curr_idx]
-                if t['type'] == "LONG":
-                    active_pnl += (close_price - t['entry_price']) * t['shares']
-                    active_notional += close_price * t['shares']
-                else:
-                    active_pnl += (t['entry_price'] - close_price) * t['shares']
-                    active_notional += (t['entry_price'] * t['shares']) + (t['entry_price'] - close_price) * t['shares'] # Current short value
+            o_p = np_sym['open'][curr_idx] if curr_idx is not None else t['entry_price']
+            if t['type'] == "LONG":
+                open_equity += t['shares'] * o_p
             else:
-                active_notional += t['notional'] # Fallback
-                
-        # Total portfolio equity for this day
-        portfolio_equity = cash + active_pnl + sum(t['shares'] * t['entry_price'] for t in active_trades.values() if t['type'] == "LONG")
-        # Let's use our robust formula: cash + sum(LONG shares * close) - sum(SHORT shares * close)
+                open_equity -= t['shares'] * o_p
+
+        if t_idx > 0 and open_equity > 0:
+            prev_date = all_dates[t_idx - 1]
+            candidates = []
+            for sym in sorted(numpy_data.keys()):
+                if sym in active_trades:
+                    continue
+                prev_idx = sym_indices[sym].get(prev_date)
+                curr_idx = sym_indices[sym].get(date)
+                if prev_idx is None or curr_idx is None:
+                    continue
+                sig_type = check_signal(numpy_data[sym], prev_idx, strategy_name, params)
+                if not sig_type:
+                    continue
+                if mode == "LONG" and sig_type != "LONG":
+                    continue
+                if mode == "SHORT" and sig_type != "SHORT":
+                    continue
+
+                np_sym = numpy_data[sym]
+                entry_price = np_sym['open'][curr_idx]
+                atr = np_sym['atr'][prev_idx]
+                if np.isnan(atr) or atr <= 0 or entry_price <= 0:
+                    continue
+
+                D = max(atr_sl_mult * atr, entry_price * 0.005)
+                sl = entry_price - D if sig_type == "LONG" else entry_price + D
+                tp = entry_price + (rr_ratio * D) if sig_type == "LONG" else entry_price - (rr_ratio * D)
+                risk_dollars = open_equity * pct_per_trade
+                want_notional = min(open_equity * leverage, (risk_dollars / D) * entry_price)
+                candidates.append({
+                    "sym": sym,
+                    "sig_type": sig_type,
+                    "entry_price": entry_price,
+                    "sl": sl,
+                    "tp": tp,
+                    "D": D,
+                    "want_notional": want_notional,
+                })
+
+            if candidates:
+                buying_power = open_equity * leverage
+                in_use_power = sum(t['shares'] * t['entry_price'] for t in active_trades.values())
+                available_power = max(0.0, buying_power - in_use_power)
+                # On a 1x cash account (long-only), you cannot spend unrealized profits from open positions
+                if leverage <= 1.0 and mode == "LONG":
+                    available_power = max(0.0, min(cash, available_power))
+                # Reserve room for entry_fee so capped orders aren't silently dropped
+                max_notional_budget = available_power / (1.0 + fee_rate) if available_power > 0 else 0.0
+                total_want = sum(c["want_notional"] for c in candidates)
+                alloc_scale = min(1.0, max_notional_budget / total_want) if total_want > 0 else 0.0
+
+                for c in candidates:
+                    position_notional = c["want_notional"] * alloc_scale
+                    entry_price = c["entry_price"]
+                    shares = position_notional / entry_price if entry_price > 0 else 0.0
+                    entry_fee = position_notional * fee_rate
+
+                    if shares > 0.01 and position_notional > 10.0:
+                        if c["sig_type"] == "LONG":
+                            cash -= (position_notional + entry_fee)
+                        else:
+                            cash += (position_notional - entry_fee)
+
+                        active_trades[c["sym"]] = {
+                            "type": c["sig_type"],
+                            "entry_date": date,
+                            "entry_price": entry_price,
+                            "sl": c["sl"],
+                            "tp": c["tp"],
+                            "shares": shares,
+                            "notional": position_notional,
+                            "entry_fee": entry_fee,
+                            "sl_dist": c["D"],
+                        }
+                        if verbose:
+                            print(f"🚀 [{date.strftime('%Y-%m-%d')}] ENTERED {c['sig_type']} {c['sym']}: Price ${entry_price:.2f}, SL ${c['sl']:.2f}, TP ${c['tp']:.2f} | Size: {shares:.1f} shares (${position_notional:.2f}) | Cash remaining: ${cash:.2f}")
+
+        # --- PHASE 3: INTRADAY SESSION EXITS (Including Day-1 SL/TP Checks) ---
+        intraday_closed = []
+        for sym, t in active_trades.items():
+            np_sym = numpy_data[sym]
+            curr_idx = sym_indices[sym].get(date)
+            if curr_idx is None:
+                continue
+
+            h = np_sym['high'][curr_idx]
+            l = np_sym['low'][curr_idx]
+            sl = t['sl']
+            tp = t['tp']
+            t_type = t['type']
+
+            exited = False
+            exit_price = None
+            exit_reason = None
+
+            if t_type == "LONG":
+                if l <= sl and h >= tp:
+                    exited = True
+                    exit_price = sl
+                    exit_reason = "STOP_LOSS (CONSERVATIVE)"
+                elif l <= sl:
+                    exited = True
+                    exit_price = sl
+                    exit_reason = "STOP_LOSS"
+                elif h >= tp:
+                    exited = True
+                    exit_price = tp
+                    exit_reason = "TAKE_PROFIT"
+            elif t_type == "SHORT":
+                if h >= sl and l <= tp:
+                    exited = True
+                    exit_price = sl
+                    exit_reason = "STOP_LOSS (CONSERVATIVE)"
+                elif h >= sl:
+                    exited = True
+                    exit_price = sl
+                    exit_reason = "STOP_LOSS"
+                elif l <= tp:
+                    exited = True
+                    exit_price = tp
+                    exit_reason = "TAKE_PROFIT"
+
+            if exited:
+                _close_trade(sym, t, date, exit_price, exit_reason)
+                intraday_closed.append(sym)
+
+        for sym in intraday_closed:
+            active_trades.pop(sym)
+
+        # --- PHASE 4: END-OF-DAY MARK-TO-MARKET EQUITY (4:00 PM Close) ---
         calc_equity = cash
         for sym, t in active_trades.items():
             np_sym = numpy_data[sym]
@@ -460,106 +542,9 @@ def run_backtest(data_dict, strategy_name, params, verbose=False, initial_cash=I
             if t['type'] == "LONG":
                 calc_equity += t['shares'] * c_p
             else:
-                calc_equity -= t['shares'] * c_p # Liability subtraction
+                calc_equity -= t['shares'] * c_p
                 
         equity_history.append({"date": date, "equity": calc_equity, "cash": cash})
-        
-        # --- PHASE C: SCAN FOR NEW SIGNALS & ENTER TRADES ---
-        # Look for signals generated on YESTERDAY'S close (since we enter on today's open)
-        if t_idx == 0:
-            continue # Can't have a yesterday signal on the very first day
-            
-        prev_date = all_dates[t_idx - 1]
-        
-        # To avoid symbol order bias, we collect potential signals
-        signals = []
-        for sym in numpy_data.keys():
-            if sym in active_trades:
-                continue
-            
-            prev_idx = sym_indices[sym].get(prev_date)
-            curr_idx = sym_indices[sym].get(date)
-            if prev_idx is None or curr_idx is None:
-                continue
-                
-            sig = check_signal(numpy_data[sym], prev_idx, strategy_name, params)
-            
-            if sig:
-                signals.append((sym, sig))
-                
-        # Shuffle or sort signals to remain deterministic (e.g. by highest volume or just alphabetical)
-        # We will process alphabetically
-        signals.sort(key=lambda x: x[0])
-        
-        mode = params.get("mode", "BOTH")
-        for sym, sig_type in signals:
-            if mode == "LONG" and sig_type != "LONG":
-                continue
-            if mode == "SHORT" and sig_type != "SHORT":
-                continue
-            np_sym = numpy_data[sym]
-            curr_idx = sym_indices[sym].get(date)
-            entry_price = np_sym['open'][curr_idx]  # NEXT-DAY OPEN execution!
-            prev_idx = sym_indices[sym].get(prev_date)
-            atr = np_sym['atr'][prev_idx] if prev_idx is not None else np.nan
-            
-            if np.isnan(atr) or atr <= 0:
-                continue
-                
-            # Stop Loss distance D
-            D = atr_sl_mult * atr
-            
-            # Check for very tight stops (noise prevention)
-            if D < entry_price * 0.005:  # 0.5% minimum stop
-                D = entry_price * 0.005
-                
-            sl = entry_price - D if sig_type == "LONG" else entry_price + D
-            tp = entry_price + (rr_ratio * D) if sig_type == "LONG" else entry_price - (rr_ratio * D)
-            
-            # Sizing: risk exactly custom percent of total equity
-            risk_dollars = calc_equity * pct_per_trade
-            shares = risk_dollars / D
-            
-            # Notional required
-            position_notional = shares * entry_price
-            
-            # 🛡️ LEVERAGE & CASH SIZING GATE (Fractional Sizing Supported)
-            leverage = params.get("leverage", 1.0)
-            buying_power = calc_equity * leverage
-            
-            # How much buying power is currently in use?
-            in_use_power = sum(t['shares'] * t['entry_price'] for t in active_trades.values())
-            available_power = max(0.0, buying_power - in_use_power)
-            
-            if position_notional > available_power:
-                shares = available_power / entry_price
-                position_notional = shares * entry_price
-                
-            # Transaction cost
-            entry_fee = position_notional * fee_rate
-            
-            # Min shares threshold to avoid micro-trades
-            if shares > 0.01 and position_notional > 10.0 and available_power >= (position_notional + entry_fee if sig_type == "LONG" else entry_fee):
-                # Execute Trade
-                if sig_type == "LONG":
-                    cash -= (position_notional + entry_fee)
-                else:
-                    cash += (position_notional - entry_fee) # Receive cash from short sale
-                    
-                active_trades[sym] = {
-                    "type": sig_type,
-                    "entry_date": date,
-                    "entry_price": entry_price,
-                    "sl": sl,
-                    "tp": tp,
-                    "shares": shares,
-                    "notional": position_notional,
-                    "entry_fee": entry_fee,
-                    "sl_dist": D
-                }
-                
-                if verbose:
-                    print(f"🚀 [{date.strftime('%Y-%m-%d')}] ENTERED {sig_type} {sym}: Price ${entry_price:.2f}, SL ${sl:.2f}, TP ${tp:.2f} | Size: {shares:.1f} shares (${position_notional:.2f}) | Cash remaining: ${cash:.2f}")
 
     # 3. Compile Backtest Metrics
     h_df = pd.DataFrame(equity_history).set_index('date')
