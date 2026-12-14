@@ -2839,11 +2839,11 @@ def get_theoretical_stats_by_strategy(strategy_name):
     }
 
 def get_closed_theoretical_trades_for_replay(strategy_name):
-    """Returns chronologically ordered closed TheoreticalTrades (pure float/str dicts for JSON cache safety)."""
+    """Returns chronologically ordered closed TheoreticalTrades (pure float/int/str dicts for JSON cache safety)."""
     with db_session() as conn:
         c = conn.cursor()
         c.execute("""
-            SELECT entry_price, tp_price, sl_price, side, status, pnl_pct, pnl_usdt
+            SELECT id, entry_price, tp_price, sl_price, side, status, pnl_pct, pnl_usdt, open_time, close_time
             FROM TheoreticalTrades
             WHERE strategy = ? AND status != 'open'
             ORDER BY id ASC
@@ -2852,13 +2852,16 @@ def get_closed_theoretical_trades_for_replay(strategy_name):
         out = []
         for r in rows:
             out.append({
-                "entry_price": float(r[0] or 0.0),
-                "tp_price": float(r[1] or 0.0),
-                "sl_price": float(r[2] or 0.0),
-                "side": str(r[3] or "LONG"),
-                "status": str(r[4] or ""),
-                "pnl_pct": float(r[5] or 0.0),
-                "pnl_usdt": float(r[6] or 0.0),
+                "id": int(r[0] or 0),
+                "entry_price": float(r[1] or 0.0),
+                "tp_price": float(r[2] or 0.0),
+                "sl_price": float(r[3] or 0.0),
+                "side": str(r[4] or "LONG"),
+                "status": str(r[5] or ""),
+                "pnl_pct": float(r[6] or 0.0),
+                "pnl_usdt": float(r[7] or 0.0),
+                "open_time": int(r[8] or 0),
+                "close_time": int(r[9] or 0),
             })
         return out
 
