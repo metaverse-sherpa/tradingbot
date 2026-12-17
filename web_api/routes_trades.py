@@ -3065,16 +3065,21 @@ def _execute_manual_stock_trade_sync(user, tg_user, chat_id, trade_id):
         return False, "❌ Failed to fetch the current market price. Cannot execute trade."
 
     # Validate SL / TP bounds
+    orig_entry = float(t.get("entry_price") or 0.0)
     is_long = side in ("BUY", "LONG", "L")
     exec_side = "buy" if is_long else "sell"
     if is_long:
         if (sl_price > 0 and current_price <= sl_price) or (tp_price > 0 and current_price >= tp_price):
             return False, "⚠️ Price has already crossed the Stop Loss or Take Profit. Trade cancelled."
-        sl_dist = (current_price - sl_price) if sl_price > 0 else (current_price * 0.07)
+        live_sl_dist = (current_price - sl_price) if sl_price > 0 else (current_price * 0.07)
+        orig_sl_dist = (orig_entry - sl_price) if (orig_entry > 0 and sl_price > 0 and orig_entry > sl_price) else 0.0
+        sl_dist = max(live_sl_dist, orig_sl_dist)
     else:
         if (sl_price > 0 and current_price >= sl_price) or (tp_price > 0 and current_price <= tp_price):
             return False, "⚠️ Price has already crossed the Stop Loss or Take Profit. Trade cancelled."
-        sl_dist = (sl_price - current_price) if sl_price > 0 else (current_price * 0.07)
+        live_sl_dist = (sl_price - current_price) if sl_price > 0 else (current_price * 0.07)
+        orig_sl_dist = (sl_price - orig_entry) if (orig_entry > 0 and sl_price > 0 and sl_price > orig_entry) else 0.0
+        sl_dist = max(live_sl_dist, orig_sl_dist)
 
     if sl_dist <= 0:
         return False, "❌ Stop Loss distance calculation error. Cancelling trade."
