@@ -404,14 +404,14 @@ def admin_update_premium(user_id):
             c = conn.cursor()
             if str(user_id).startswith('tg-'):
                 tg_id = str(user_id).replace('tg-', '')
-                c.execute("UPDATE Users SET premium_expiry = ? WHERE telegram_chat_id = ?", (new_expiry, tg_id))
+                c.execute("UPDATE Users SET premium_expiry = ?, premium_expired_notified = '0', premium_warning_notified = '0' WHERE telegram_chat_id = ?", (new_expiry, tg_id))
             else:
-                c.execute("UPDATE WebUsers SET premium_expiry = ? WHERE id = ?", (new_expiry, user_id))
+                c.execute("UPDATE WebUsers SET premium_expiry = ?, premium_expired_notified = '0', premium_warning_notified = '0' WHERE id = ?", (new_expiry, user_id))
                 
                 c.execute("SELECT telegram_chat_id FROM WebUsers WHERE id = ?", (user_id,))
                 row = c.fetchone()
                 if row and row[0]:
-                    c.execute("UPDATE Users SET premium_expiry = ? WHERE telegram_chat_id = ?", (new_expiry, row[0]))
+                    c.execute("UPDATE Users SET premium_expiry = ?, premium_expired_notified = '0', premium_warning_notified = '0' WHERE telegram_chat_id = ?", (new_expiry, row[0]))
                 
             conn.commit()
             

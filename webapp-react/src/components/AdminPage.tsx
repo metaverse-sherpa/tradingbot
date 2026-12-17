@@ -440,7 +440,7 @@ const AdminPage: React.FC = () => {
                         </th>
                       );
                     })}
-                    <th className="py-4 px-3 text-xs font-bold text-gray-400 uppercase tracking-widest text-right whitespace-nowrap">Actions</th>
+                    <th className="py-4 px-3 text-xs font-bold text-gray-400 uppercase tracking-widest text-right whitespace-nowrap sticky right-0 bg-[#1b1f2c] shadow-[-8px_0_12px_-6px_rgba(0,0,0,0.5)]">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
@@ -470,9 +470,14 @@ const AdminPage: React.FC = () => {
                         </td>
                         <td className="py-4 px-3">
                           <div className="flex flex-col">
-                            <span className={`w-max px-2 py-1 rounded text-xs font-bold ${u.is_premium ? 'bg-yellow-500/20 text-yellow-500' : 'bg-gray-500/20 text-gray-400'}`}>
+                            <button
+                              type="button"
+                              onClick={() => setEditingUser({ ...u, new_premium_expiry: u.premium_expiry || 0 })}
+                              title="Click to edit or gift Premium"
+                              className={`w-max px-2 py-1 rounded text-xs font-bold cursor-pointer transition-opacity hover:opacity-80 ${u.is_premium ? 'bg-yellow-500/20 text-yellow-500' : 'bg-gray-500/20 text-gray-300 hover:bg-cyan-500/20 hover:text-cyan-300'}`}
+                            >
                               {u.is_premium ? 'Premium' : 'Free'}
-                            </span>
+                            </button>
                             {u.is_premium && u.premium_expiry > 0 && (
                               <span className="text-gray-500 text-xs mt-1">
                                 Exp: {new Date(u.premium_expiry * 1000).toISOString().slice(0, 10)}
@@ -501,7 +506,8 @@ const AdminPage: React.FC = () => {
                             <span className="text-gray-500">-</span>
                           )}
                         </td>
-                        <td className="py-4 px-3 text-right flex items-center justify-end gap-4">
+                        <td className="py-4 px-3 text-right sticky right-0 bg-[#1b1f2c] shadow-[-8px_0_12px_-6px_rgba(0,0,0,0.5)]">
+                          <div className="flex items-center justify-end gap-3 whitespace-nowrap">
                           {u.payments_count > 0 && (
                             <button 
                               onClick={async () => {
@@ -523,8 +529,9 @@ const AdminPage: React.FC = () => {
                           <button 
                             onClick={() => setEditingUser({ ...u, new_premium_expiry: u.premium_expiry || 0 })}
                             className="text-cyan-400 hover:text-cyan-300 text-sm font-bold transition-colors">
-                            Edit
+                            Edit / Gift
                           </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -774,6 +781,32 @@ const AdminPage: React.FC = () => {
                 <p className="text-xs text-gray-500 mt-2">
                   Clear the date to revert to Free Plan.
                 </p>
+                <div className="flex flex-wrap gap-2 mt-3">
+                  {[
+                    { label: '+1 Month', days: 30 },
+                    { label: '+6 Months', days: 180 },
+                    { label: '+1 Year', days: 365 },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        const base = Math.max(Math.floor(Date.now() / 1000), editingUser.new_premium_expiry || 0);
+                        setEditingUser({ ...editingUser, new_premium_expiry: base + preset.days * 86400 });
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 hover:bg-cyan-500/25 text-xs font-bold transition-colors"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setEditingUser({ ...editingUser, new_premium_expiry: 0 })}
+                    className="px-3 py-1.5 rounded-lg bg-rose-500/15 border border-rose-400/30 text-rose-300 hover:bg-rose-500/25 text-xs font-bold transition-colors"
+                  >
+                    Revoke
+                  </button>
+                </div>
               </div>
               
               <div className="flex gap-4 pt-4">
