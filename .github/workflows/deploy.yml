@@ -105,8 +105,9 @@ jobs:
               echo "🌐 Syncing and validating Nginx configurations..."
               sudo cp /home/gilesasp/tradingbot/docs/update_nginx_live.txt /etc/nginx/sites-available/bot.metaversesherpa.io
               sudo ln -sf /etc/nginx/sites-available/bot.metaversesherpa.io /etc/nginx/sites-enabled/bot.metaversesherpa.io
-              if [ -f /etc/letsencrypt/live/metaversesherpa.io/fullchain.pem ]; then
-                sudo cp /home/gilesasp/tradingbot/docs/metaversesherpa.io.nginx /etc/nginx/sites-available/metaversesherpa.io
+              if ls /etc/letsencrypt/live/metaversesherpa.io*/fullchain.pem >/dev/null 2>&1; then
+                CERT_DIR=$(ls -d /etc/letsencrypt/live/metaversesherpa.io* | head -n 1)
+                sed "s|/etc/letsencrypt/live/metaversesherpa.io|${CERT_DIR}|g" /home/gilesasp/tradingbot/docs/metaversesherpa.io.nginx | sudo tee /etc/nginx/sites-available/metaversesherpa.io >/dev/null
                 sudo ln -sf /etc/nginx/sites-available/metaversesherpa.io /etc/nginx/sites-enabled/metaversesherpa.io
               fi
               sudo nginx -t && sudo systemctl reload nginx
