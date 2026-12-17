@@ -1,4 +1,4 @@
-# 301 CANONICAL REDIRECT: www.metaversesherpa.io -> https://metaversesherpa.io
+# 301 CANONICAL REDIRECT: www.metaversesherpa.io -> https://metaversesherpa.io (HTTPS + 404 cleanup)
 server {
     listen 80;
     listen [::]:80;
