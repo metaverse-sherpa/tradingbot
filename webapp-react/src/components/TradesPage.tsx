@@ -87,26 +87,28 @@ const TradesPage: React.FC = () => {
 
     setLoading(true);
     let successCount = 0;
+    const errors: string[] = [];
     for (const trade of tradesToClose) {
       try {
-        const token = localStorage.getItem('token');
-        const res = await fetch('/api/trades/close', {
-          method: 'POST',
-          headers: { 
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}` 
-          },
-          body: JSON.stringify({ id: trade.id || trade.trade_id, type: 'stock', symbol: trade.symbol })
+        await api.post('/trades/close', {
+          id: trade.id || trade.trade_id,
+          type: 'stock',
+          symbol: trade.symbol,
         });
-        if (res.ok) successCount++;
-      } catch (e) {
+        successCount++;
+      } catch (e: any) {
         console.error("Failed to close trade", trade.symbol, e);
+        errors.push(`${trade.symbol}: ${e?.response?.data?.error || e?.message || 'Failed'}`);
       }
     }
     
     await fetchTrades(true);
     setLoading(false);
-    alert(`Panic complete. Successfully closed ${successCount}/${tradesToClose.length} positions.`);
+    if (errors.length > 0) {
+      alert(`Panic result: ${successCount}/${tradesToClose.length} submitted.\nErrors:\n${errors.join('\n')}`);
+    } else {
+      alert(`Panic complete. Submitted close for ${successCount}/${tradesToClose.length} positions.`);
+    }
   };
 
   const initialLoadDone = React.useRef(false);

@@ -106,27 +106,28 @@ const Dashboard: React.FC = () => {
     }
 
     setLoading(true);
-    const token = localStorage.getItem('token');
     const results = await Promise.allSettled(
       tradesToClose.map(async (trade) => {
-        const res = await fetch('/api/trades/close', {
-          method: 'POST',
-          headers: { 
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${token}` 
-          },
-          body: JSON.stringify({ id: trade.id || trade.trade_id, type: 'stock', symbol: trade.symbol })
+        const res = await api.post('/trades/close', {
+          id: trade.id || trade.trade_id,
+          type: 'stock',
+          symbol: trade.symbol,
         });
-        return res.ok;
+        return { ok: true, symbol: trade.symbol, message: res.data?.message || 'Closed' };
       })
     );
-    const successCount = results.filter(
-      (r) => r.status === 'fulfilled' && r.value
-    ).length;
-    
+    const successes = results.filter((r): r is PromiseFulfilledResult<any> => r.status === 'fulfilled');
+    const failures = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+
     await fetchOpenTrades(true);
     setLoading(false);
-    alert(`Panic complete. Successfully closed ${successCount}/${tradesToClose.length} positions.`);
+    if (failures.length > 0) {
+      const firstErr = (failures[0].reason as any)?.response?.data?.error || (failures[0].reason as any)?.message || 'Unknown Alpaca error';
+      alert(`Panic result: ${successes.length}/${tradesToClose.length} submitted. Error: ${firstErr}`);
+    } else {
+      const msg = successes[0]?.value?.message;
+      alert(`Panic complete (${successes.length}/${tradesToClose.length}). ${msg || ''}`);
+    }
   };
 
   const formatTimeAgo = (timestamp: number) => {

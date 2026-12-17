@@ -460,7 +460,7 @@ async def run_theoretical_tally_engine(today_opens):
         bal = float(bal_row[0]) if bal_row else 1000.0
         
         n_cand = len(candidate_theoretical)
-        max_notional_per_trade = (bal * 0.98) / n_cand
+        max_notional_per_trade = min((bal * 0.98) / n_cand, bal * 0.25)
         
         for cand in candidate_theoretical:
             try:
@@ -839,7 +839,11 @@ async def run_real_trader_execution(today_opens):
                         continue
                     
                     n_trades = len(candidate_real_trades)
-                    max_notional_per_trade = (buying_power * 0.98) / n_trades if n_trades > 0 else 0
+                    MAX_SINGLE_POSITION_PCT = 0.25  # Cap single-stock exposure at 25% of account equity
+                    max_notional_per_trade = min(
+                        (buying_power * 0.98) / n_trades,
+                        equity * MAX_SINGLE_POSITION_PCT
+                    ) if n_trades > 0 else 0
                     user_risk = float(user.get('stock_risk_pct', 2.0)) / 100.0
                     risk_amt = equity * user_risk
                     

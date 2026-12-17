@@ -348,9 +348,9 @@ def get_stats_internal(user, segment=None, bypass_cache=False):
     crypto_overall_pnl = 0.0
     crypto_overall_pnl_pct = 0.0
     
-    # 2. Stock Stats
-    stock_equity = 10000.0
-    stock_start_equity = 10000.0
+    # 2. Stock Stats (never fabricate a fake $10,000 balance if Alpaca fetch fails/times out)
+    stock_equity = 0.0
+    stock_start_equity = 0.0
     stock_unrealized = 0.0
     stock_open_count = 0
     stock_closed_count = 0
@@ -396,7 +396,7 @@ def get_stats_internal(user, segment=None, bypass_cache=False):
                     print(f"Error fetching Alpaca portfolio history starting equity: {hist_err}")
 
                 if not start_eq or start_eq <= 0:
-                    start_eq = eq or 10000.0
+                    start_eq = eq or 0.0
 
                 if start_eq and start_eq > 0:
                     try:
@@ -419,7 +419,7 @@ def get_stats_internal(user, segment=None, bypass_cache=False):
                     unreal = sum(float(p.get("unrealized_pl", 0) or p.get("unrealized_intraday_pl", 0) or 0) for p in positions)
 
             stock_equity = eq
-            stock_start_equity = float(start_eq or eq or 10000.0)
+            stock_start_equity = float(start_eq or eq or 0.0)
             stock_unrealized = unreal
             stock_open_count = open_c
             stock_fetch_succeeded = bool(acc and eq > 0)
@@ -1473,19 +1473,25 @@ def _close_alpaca_position_sync(user, tg_user, chat_id, symbol):
                     database.close_alpaca_trade(tr["id"], int(time.time() * 1000), ep, 0.0, 0.0)
             return True, f"Position {sym} was already closed on Alpaca; local tracking synced."
 
-    # Liquidate position via DELETE /v2/positions/{sym}
-    close_res = database.make_alpaca_request(merged, "DELETE", f"/v2/positions/{sym}")
+    # Liquidate position via DELETE /v2/positions/{sym}?cancel_orders=true so open orders don't block liquidation
+    close_res = database.make_alpaca_request(merged, "DELETE", f"/v2/positions/{sym}", params={"cancel_orders": "true"})
     actual_exit = live_price
     actual_qty = live_qty
     order_id = None
+    order_status = ""
     if isinstance(close_res, dict):
         fill_p = float(close_res.get("filled_avg_price") or 0)
         fill_q = float(close_res.get("filled_qty") or 0)
         order_id = close_res.get("id")
+        order_status = str(close_res.get("status") or "").lower()
         if fill_p > 0:
             actual_exit = fill_p
         if fill_q > 0:
             actual_qty = fill_q
+
+    # Verify if order is queued (e.g., market closed) vs filled
+    queued_statuses = {"accepted", "pending_new", "new", "accepted_for_bidding"}
+    is_queued = order_status in queued_statuses and (not isinstance(close_res, dict) or float(close_res.get("filled_qty") or 0) <= 0)
 
     now_ms = int(time.time() * 1000)
     open_rows = database.get_open_alpaca_trades_by_user(chat_id, web_user_id=user.get("id"))
@@ -1517,6 +1523,9 @@ def _close_alpaca_position_sync(user, tg_user, chat_id, symbol):
             except Exception:
                 pass
         THREAD_POOL.submit(_sync_close_fill)
+
+    if is_queued:
+        return True, f"Liquidation order for {sym} submitted to Alpaca (status: {order_status}). It will fill at market execution."
 
     return True, f"Closed {sym} position on Alpaca ({actual_qty} shares @ ${actual_exit:.2f})."
 
@@ -1563,8 +1572,23 @@ def close_trade():
 @trades_bp.route('/api/trades/panic', methods=['POST'])
 @require_auth
 def panic_close():
-    # Panic close all positions
-    return jsonify({"message": "PANIC EXECUTION: Closed all active positions"}), 200
+    """Liquidate all open Alpaca positions and cancel all open orders."""
+    user = g.user
+    tg_user = _get_telegram_user(user)
+    merged = _get_merged_alpaca_user(user, tg_user)
+    if not merged.get("alpaca_api_key") or not merged.get("alpaca_api_secret"):
+        return jsonify({"error": "No Alpaca API keys configured."}), 400
+
+    chat_id = user["telegram_chat_id"] if tg_user else (user["id"] + 1000000000)
+    try:
+        res = database.make_alpaca_request(merged, "DELETE", "/v2/positions", params={"cancel_orders": "true"})
+        from web_api.cache import RESPONSE_CACHE
+        RESPONSE_CACHE.clear_user_cache(user.get("id"))
+        if chat_id:
+            RESPONSE_CACHE.clear_user_cache(chat_id)
+        return jsonify({"message": "Liquidation orders submitted to Alpaca for all open positions.", "result": res}), 200
+    except Exception as e:
+        return jsonify({"error": f"Alpaca panic liquidation failed: {str(e)}"}), 500
 
 @trades_bp.route('/api/charts/<filename>', methods=['GET'])
 def get_chart(filename):
@@ -2504,9 +2528,9 @@ def share_card():
                         print(f"[SHARE] Error generating card with parameters: {pe}")
 
                 # Stock Stats
-                stock_equity = 10000.0
-                stock_start_equity = 10000.0
-                stock_last_equity = 10000.0
+                stock_equity = 0.0
+                stock_start_equity = 0.0
+                stock_last_equity = 0.0
                 
                 stock_api_key = tg_user.get("alpaca_api_key")
                 stock_api_secret = tg_user.get("alpaca_api_secret")
