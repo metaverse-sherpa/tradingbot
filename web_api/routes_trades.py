@@ -1592,11 +1592,14 @@ def panic_close():
 
 @trades_bp.route('/api/charts/<filename>', methods=['GET'])
 def get_chart(filename):
-    filepath = os.path.join(os.getcwd(), "results", filename)
-    if os.path.exists(filepath):
-        ext = filename.rsplit('.', 1)[-1].lower()
+    from flask import send_from_directory
+    results_dir = os.path.join(os.getcwd(), "results")
+    safe_name = os.path.basename(filename)
+    filepath = os.path.join(results_dir, safe_name)
+    if safe_name == filename and os.path.isfile(filepath):
+        ext = safe_name.rsplit('.', 1)[-1].lower()
         mimetype = 'image/webp' if ext == 'webp' else 'image/png'
-        return send_file(filepath, mimetype=mimetype)
+        return send_from_directory(results_dir, safe_name, mimetype=mimetype)
         
     import base64
     pixel = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=")
@@ -3472,7 +3475,7 @@ def _render_quick_exec_confirmation_html(token, symbol, side, entry_price, tp_pr
         </div>
 
         <form method="POST" action="https://bot.metaversesherpa.io/api/user/quick-exec-token">
-            <input type="hidden" name="token" value="{token}">
+            <input type="hidden" name="token" value="{escape(str(token))}">
             <input type="hidden" name="confirm" value="1">
             <button type="submit" class="btn-submit">⚡ Yes, Execute Live Trade Now</button>
         </form>
@@ -3514,8 +3517,9 @@ def _render_already_executed_html(symbol, status_title, status_desc):
 
 @trades_bp.route('/api/user/quick-exec-token', methods=['GET', 'POST'])
 def quick_exec_token():
-    token = request.args.get("token") or request.form.get("token")
-    is_confirmed = request.method == 'POST' or request.args.get("confirm") == "1"
+    token = request.form.get("token") if request.method == 'POST' else request.args.get("token")
+    # Only allow state-changing trade execution on explicit POST submission (never via GET ?confirm=1)
+    is_confirmed = request.method == 'POST' and request.form.get("confirm") == "1"
     from urllib.parse import quote
     if not token:
         return redirect("https://bot.metaversesherpa.io/trades?error=" + quote("Invalid execution token"))
@@ -3535,6 +3539,11 @@ def quick_exec_token():
             signal_id = order['signal_id']
             symbol = order['symbol']
             chat_id = user_id if user_id > 1000000 else user_id + 1000000000
+
+            # 0. Enforce 24-hour token expiration so stale email links cannot trigger trades
+            created_at = int(order.get('created_at') or 0)
+            if created_at and (int(time.time()) - created_at) > 86400:
+                return make_response(_render_already_executed_html(symbol, "Expired", "expired (tokens are valid for 24 hours)"), 200)
 
             # 1. Check if token status is already executed or cancelled
             if order.get('status') == 'executed':

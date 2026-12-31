@@ -63,10 +63,15 @@ def settings_alpaca():
     data = request.json or {}
     api_key = data.get("api_key", "").strip()
     api_secret = data.get("api_secret", "").strip()
-    endpoint = data.get("endpoint", "https://api.alpaca.markets").strip()
+    raw_endpoint = data.get("endpoint", "https://api.alpaca.markets").strip()
     
     if not api_key or not api_secret:
         return jsonify({"error": "Alpaca API Key and Secret are required"}), 400
+
+    try:
+        endpoint = database.validate_alpaca_endpoint(raw_endpoint)
+    except ValueError as ve:
+        return jsonify({"error": str(ve)}), 400
         
     update_web_user_alpaca_keys(g.user["id"], api_key, api_secret, endpoint)
     return jsonify({"message": "Alpaca Stock keys saved successfully"}), 200
@@ -135,18 +140,17 @@ def settings_preferences():
 def settings_telegram():
     data = request.json or {}
     telegram_chat_id = data.get("telegram_chat_id")
-    
-    # Try to convert to int if provided
-    if telegram_chat_id:
-        try:
-            telegram_chat_id = int(telegram_chat_id)
-        except ValueError:
-            return jsonify({"error": "Invalid Telegram Chat ID"}), 400
-    else:
-        telegram_chat_id = None
-        
-    update_web_user_telegram(g.user["id"], telegram_chat_id)
-    return jsonify({"message": "Telegram Chat ID updated successfully"}), 200
+
+    # Only allow unlinking via this endpoint. Direct linking by arbitrary chat_id is disabled
+    # to prevent account takeover and privilege escalation; linking must be verified from Telegram.
+    if telegram_chat_id is None or str(telegram_chat_id).strip() == "":
+        update_web_user_telegram(g.user["id"], None)
+        return jsonify({"message": "Telegram account unlinked successfully"}), 200
+
+    return jsonify({
+        "error": "Direct linking by Telegram Chat ID is disabled for security. "
+                 "Please link your account through verified Telegram bot authentication."
+    }), 403
 
 @settings_bp.route('/api/settings/symbols', methods=['POST'])
 @require_auth
@@ -294,19 +298,24 @@ def generate_developer_api_key():
     import secrets
     import database
     from flask import g, jsonify
+    from web_api.auth import hash_developer_api_key
+    from web_api.db_web import invalidate_cache_by_user_id
     
     user = g.user
     if not user:
         return jsonify({"error": "User not found"}), 404
         
     new_key = "sk_" + secrets.token_urlsafe(32)
+    key_hash = hash_developer_api_key(new_key)
     
     try:
         with database.db_session() as conn:
             c = conn.cursor()
-            c.execute("UPDATE WebUsers SET developer_api_key = ? WHERE id = ?", (new_key, user["id"]))
+            c.execute("UPDATE WebUsers SET developer_api_key = ? WHERE id = ?", (key_hash, user["id"]))
             conn.commit()
+        invalidate_cache_by_user_id(user["id"])
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Failed to generate developer API key"}), 500
         
+    # Raw key is returned only once upon generation; only its SHA-256 hash is stored.
     return jsonify({"developer_api_key": new_key}), 200

@@ -153,7 +153,18 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     step = context.user_data.get('setup_step', 0)
     
     if step == 101:
-        context.user_data['alpaca_endpoint'] = text.strip()
+        try:
+            validated_ep = database.validate_alpaca_endpoint(text.strip())
+        except ValueError:
+            await update.effective_message.reply_text(
+                "❌ *Invalid Alpaca Endpoint*\n\n"
+                "Only official Alpaca endpoints are allowed:\n"
+                "• `https://api.alpaca.markets`\n"
+                "• `https://paper-api.alpaca.markets`",
+                parse_mode="Markdown"
+            )
+            return
+        context.user_data['alpaca_endpoint'] = validated_ep
         context.user_data['setup_step'] = 102
         try: await update.effective_message.delete()
         except: pass

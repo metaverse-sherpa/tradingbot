@@ -17,6 +17,10 @@ venv/
 # Data & Logs (Private)
 # csv/ (Tracked for pre-loaded backtesting)
 *.db
+*.db.bak
+*.db-wal
+*.db-shm
+*.bak
 
 *.log
 *.png

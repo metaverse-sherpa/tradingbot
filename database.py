@@ -30,9 +30,10 @@ load_dotenv(env_path)
 import utils_gcp
 ENCRYPTION_KEY = utils_gcp.get_secret("ENCRYPTION_KEY", fallback_env_key="ENCRYPTION_KEY")
 if not ENCRYPTION_KEY:
-    ENCRYPTION_KEY = Fernet.generate_key().decode()
-    with open(env_path, "a") as f:
-        f.write(f"\nENCRYPTION_KEY={ENCRYPTION_KEY}\n")
+    raise RuntimeError(
+        "CRITICAL: ENCRYPTION_KEY could not be loaded from GCP Secret Manager or .env. "
+        "Refusing to start or auto-generate a new key to prevent data corruption."
+    )
 
 
 cipher_suite = Fernet(ENCRYPTION_KEY.encode())
@@ -3049,14 +3050,28 @@ def _get_alpaca_session():
         _ALPACA_HTTP_SESSION = sess
     return _ALPACA_HTTP_SESSION
 
+ALLOWED_ALPACA_ENDPOINTS = frozenset({
+    "https://api.alpaca.markets",
+    "https://paper-api.alpaca.markets",
+})
+
+def validate_alpaca_endpoint(endpoint):
+    """Validate and normalize an Alpaca API base URL against a strict SSRF allowlist."""
+    if not endpoint:
+        return "https://api.alpaca.markets"
+    ep = str(endpoint).strip().rstrip("/")
+    if ep.endswith("/v2"):
+        ep = ep[:-3].rstrip("/")
+    if ep not in ALLOWED_ALPACA_ENDPOINTS:
+        raise ValueError(
+            "Invalid Alpaca endpoint. Allowed endpoints: "
+            + ", ".join(sorted(ALLOWED_ALPACA_ENDPOINTS))
+        )
+    return ep
+
 def make_alpaca_request(user, method, path, params=None, json_data=None):
     import requests
-    endpoint = user.get("alpaca_endpoint") or "https://api.alpaca.markets"
-    # Ensure no trailing slash
-    endpoint = endpoint.rstrip('/')
-    # If the user included /v2 in their custom endpoint base URL, normalize it to prevent duplication with /v2 paths
-    if endpoint.endswith('/v2'):
-        endpoint = endpoint[:-3]
+    endpoint = validate_alpaca_endpoint(user.get("alpaca_endpoint") or "https://api.alpaca.markets")
     url = f"{endpoint}{path}"
     
     headers = {

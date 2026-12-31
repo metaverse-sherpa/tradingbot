@@ -37,8 +37,11 @@ def _send_email_direct(to_email, subject, html_content):
         logger.warning("No recipient email provided. Skipping dispatch.")
         return False
 
-    # Replace unsubscribe placeholder dynamically
-    unsub_url = f"https://bot.metaversesherpa.io/unsubscribe?email={to_email}"
+    # Replace unsubscribe placeholder dynamically with HMAC-signed token
+    from urllib.parse import quote
+    from web_api.auth import generate_unsubscribe_token
+    unsub_token = generate_unsubscribe_token(to_email)
+    unsub_url = f"https://bot.metaversesherpa.io/unsubscribe?email={quote(to_email)}&token={unsub_token}"
     html_content = html_content.replace("{UNSUBSCRIBE_LINK}", unsub_url)
 
     # Try Resend API first if key exists

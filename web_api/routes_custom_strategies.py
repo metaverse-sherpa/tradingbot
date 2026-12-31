@@ -10,6 +10,15 @@ from web_api.routes_portfolio import call_gemini
 
 custom_strategies_bp = Blueprint('custom_strategies', __name__)
 
+_ALLOWED_TIMEFRAMES = frozenset({"15m", "1h", "4h", "1d"})
+
+def _sanitize_backtest_symbol(symbol, default_symbol):
+    import re
+    raw = str(symbol or default_symbol).strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]{1,10}(/[A-Z0-9]{1,10})?", raw):
+        raise ValueError("Invalid symbol format")
+    return raw
+
 # --- Worker Thread Queue ---
 def load_historical_data(asset_type="stock", timeframe="1h", symbol=None):
     """Fetch real OHLCV market data for backtesting.
@@ -20,10 +29,12 @@ def load_historical_data(asset_type="stock", timeframe="1h", symbol=None):
     import logging
     logger = logging.getLogger(__name__)
 
-    tf = timeframe or "1h"
+    tf = str(timeframe or "1h").strip()
+    if tf not in _ALLOWED_TIMEFRAMES:
+        tf = "1h"
 
     if asset_type == "crypto":
-        target_symbol = symbol or "BTC/USDT"
+        target_symbol = _sanitize_backtest_symbol(symbol, "BTC/USDT")
         if "/" not in target_symbol:
             target_symbol = f"{target_symbol}/USDT" if not target_symbol.endswith("USDT") else f"{target_symbol[:-4]}/USDT"
         
@@ -31,7 +42,8 @@ def load_historical_data(asset_type="stock", timeframe="1h", symbol=None):
             import ccxt
             import os
             
-            cache_file = f"data/crypto_{target_symbol.replace('/', '_')}_{tf}_cache.csv"
+            safe_sym_slug = target_symbol.replace("/", "_")
+            cache_file = os.path.join("data", f"crypto_{safe_sym_slug}_{tf}_cache.csv")
             if os.path.exists(cache_file):
                 df = pd.read_csv(cache_file, index_col="timestamp", parse_dates=True)
             else:
@@ -66,10 +78,10 @@ def load_historical_data(asset_type="stock", timeframe="1h", symbol=None):
             logger.warning(f"Failed to fetch Binance crypto data for {target_symbol}: {e}")
 
     else: # stock
-        target_symbol = symbol or "AAPL"
+        target_symbol = _sanitize_backtest_symbol(symbol, "AAPL").split("/")[0]
         try:
             import requests, utils_gcp, os
-            cache_file = f"data/stock_{target_symbol}_{tf}_cache.csv"
+            cache_file = os.path.join("data", f"stock_{target_symbol}_{tf}_cache.csv")
             if os.path.exists(cache_file):
                 df = pd.read_csv(cache_file, index_col="timestamp", parse_dates=True)
                 return {target_symbol: df}
@@ -88,11 +100,18 @@ def load_historical_data(asset_type="stock", timeframe="1h", symbol=None):
             all_bars = []
             
             while True:
-                url = f"https://data.alpaca.markets/v2/stocks/bars?symbols={target_symbol}&timeframe={alpaca_tf}&start={start_dt.strftime('%Y-%m-%dT%H:%M:%SZ')}&end={end_dt.strftime('%Y-%m-%dT%H:%M:%SZ')}&limit=10000&feed=iex"
+                req_params = {
+                    "symbols": target_symbol,
+                    "timeframe": alpaca_tf,
+                    "start": start_dt.strftime('%Y-%m-%dT%H:%M:%SZ'),
+                    "end": end_dt.strftime('%Y-%m-%dT%H:%M:%SZ'),
+                    "limit": 10000,
+                    "feed": "iex",
+                }
                 if page_token:
-                    url += f"&page_token={page_token}"
+                    req_params["page_token"] = page_token
                 
-                res = requests.get(url, headers=headers, timeout=15)
+                res = requests.get("https://data.alpaca.markets/v2/stocks/bars", headers=headers, params=req_params, timeout=15)
                 if res.status_code == 200:
                     data = res.json()
                     bars = data.get("bars", {}).get(target_symbol, [])
@@ -165,13 +184,14 @@ def async_backtest_runner(task_id, strategy_config, user_id):
                 (json.dumps(result), int(time.time()), task_id)
             )
     except Exception as e:
-        import traceback
-        err_msg = traceback.format_exc()
+        import traceback, logging
+        logging.getLogger(__name__).error(f"Backtest task {task_id} failed:\n{traceback.format_exc()}")
+        safe_err = "Backtest execution failed. Please verify your strategy configuration and try again."
         with db_session() as conn:
             c = conn.cursor()
             c.execute(
                 "UPDATE BacktestTasks SET status = 'failed', error = ?, completed_at = ? WHERE id = ?",
-                (err_msg, int(time.time()), task_id)
+                (safe_err, int(time.time()), task_id)
             )
 
 @custom_strategies_bp.route('/api/custom-strategies/backtest/trigger', methods=['POST'])
@@ -496,10 +516,10 @@ def activate_strategy():
             
         strat_name = row[0]
         
-        # Deactivate previous
+        # Deactivate previous (only user's own strategies)
         c.execute("UPDATE UserStrategies SET is_active = 0 WHERE user_id = ? AND asset_type = ?", (g.user["id"], asset_type))
-        # Activate new
-        c.execute("UPDATE UserStrategies SET is_active = 1 WHERE id = ?", (strat_id,))
+        # Activate new (scoped to owner so shared strategies are not globally mutated)
+        c.execute("UPDATE UserStrategies SET is_active = 1 WHERE id = ? AND user_id = ?", (strat_id, g.user["id"]))
         
         # Update WebUsers table
         if asset_type == "crypto":

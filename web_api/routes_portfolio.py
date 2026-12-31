@@ -26,20 +26,9 @@ import utils_gcp
 from web_api.routes_trades import get_active_signals_internal
 from bot.config import is_stock
 
-portfolio_bp = Blueprint('portfolio', __name__)
+from web_api.auth import is_user_admin
 
-def is_user_admin(user):
-    if not user: return False
-    import database
-    tg_id = user.get("telegram_chat_id")
-    tg_user = None
-    if tg_id:
-        try:
-            tg_user = database.get_user(int(tg_id))
-        except:
-            pass
-    is_super_admin = (tg_id == 1567788633 or user.get("email") == "gilesasp@gmail.com")
-    return user.get("is_admin", False) or (tg_user and tg_user.get("is_admin", False)) or is_super_admin
+portfolio_bp = Blueprint('portfolio', __name__)
 
 # --- 🚀 Price Caching system ---
 _PRICE_CACHE = {}  # {symbol: (price, change_pct, timestamp)}

@@ -1,5 +1,7 @@
 import os
 import hashlib
+import hmac
+import secrets
 import threading
 from functools import wraps
 import time
@@ -10,6 +12,73 @@ import utils_gcp
 import logging
 
 logger = logging.getLogger(__name__)
+
+
+def hash_developer_api_key(raw_key: str) -> str:
+    """Return a SHA-256 hex digest for a developer API key."""
+    return hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
+
+
+def _get_signing_secret() -> bytes:
+    secret = utils_gcp.get_secret("FLASK_SECRET_KEY") or os.getenv("FLASK_SECRET_KEY")
+    if not secret:
+        raise RuntimeError("FLASK_SECRET_KEY is required for cryptographic signing")
+    return secret.encode("utf-8")
+
+
+def generate_unsubscribe_token(email: str) -> str:
+    """Generate an HMAC-SHA256 token for email unsubscribe links."""
+    normalized = (email or "").strip().lower().encode("utf-8")
+    return hmac.new(_get_signing_secret(), b"unsubscribe:" + normalized, hashlib.sha256).hexdigest()
+
+
+def verify_unsubscribe_token(email: str, token: str) -> bool:
+    """Verify an HMAC-SHA256 unsubscribe token in constant time."""
+    if not email or not token:
+        return False
+    expected = generate_unsubscribe_token(email)
+    return hmac.compare_digest(expected, str(token).strip())
+
+
+def is_user_admin(user) -> bool:
+    """Centralized admin check backed by DB role and environment-configured super admin."""
+    if not user:
+        return False
+    if user.get("is_admin"):
+        return True
+
+    super_admin_id_env = os.getenv("SUPER_ADMIN_ID", "").strip()
+    super_admin_email_env = os.getenv("SUPER_ADMIN_EMAIL", "").strip().lower()
+
+    tg_id = user.get("telegram_chat_id")
+    if tg_id is not None and super_admin_id_env:
+        try:
+            if int(tg_id) == int(super_admin_id_env):
+                return True
+        except (TypeError, ValueError):
+            pass
+
+    if super_admin_email_env and (user.get("email") or "").strip().lower() == super_admin_email_env:
+        return True
+
+    if tg_id is not None:
+        try:
+            tg_user = database.get_user(int(tg_id))
+            if tg_user and tg_user.get("is_admin"):
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def require_admin(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        user = getattr(g, 'user', None)
+        if not user or not is_user_admin(user):
+            return jsonify({"error": "Unauthorized"}), 403
+        return f(*args, **kwargs)
+    return decorated
 
 # Bounded in-memory cache for verified Firebase JWTs to avoid redundant RS256 verification on burst requests
 _VERIFIED_TOKEN_CACHE = {}  # {sha256_hex: (expiry_ts, decoded_token)}
@@ -95,6 +164,8 @@ def require_auth(f):
             
             if not email:
                 return jsonify({"error": "Invalid token: Email missing"}), 401
+            if not decoded_token.get("email_verified", False):
+                return jsonify({"error": "Email verification required"}), 403
         except Exception as e:
             err_msg = str(e)
             if "expired" in err_msg.lower():
@@ -167,7 +238,7 @@ def require_auth_web(f):
             email = decoded_token.get("email")
             uid = decoded_token.get("uid")
             
-            if not email:
+            if not email or not decoded_token.get("email_verified", False):
                 return redirect('/')
                 
             # Fetch user from PostgreSQL

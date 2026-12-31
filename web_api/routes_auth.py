@@ -25,29 +25,39 @@ def sync_firebase_user():
     database.record_web_last_login(user["id"], timestamp=now_login_ts, force=True)
     user["last_login"] = now_login_ts
     
-    # If the user was newly created in require_auth and has a referrer, apply it
+    # If the user was newly created in require_auth and has a referrer, apply it (block self-referral)
     if referred_by and not user.get("referred_by"):
         try:
-            referred_by = int(referred_by)
-            with database.db_session() as conn:
-                c = conn.cursor()
-                c.execute('UPDATE WebUsers SET referred_by = ? WHERE id = ?', (referred_by, user["id"]))
-                conn.commit()
-            from web_api.db_web import record_web_referral_signup
-            record_web_referral_signup(referred_by, user.get("full_name") or user.get("email"))
-            # Reload updated user
-            user = get_web_user_by_id(user["id"])
+            referred_by_int = int(referred_by)
+            if referred_by_int != int(user["id"]) and referred_by_int != user.get("telegram_chat_id"):
+                with database.db_session() as conn:
+                    c = conn.cursor()
+                    c.execute('UPDATE WebUsers SET referred_by = ? WHERE id = ?', (referred_by_int, user["id"]))
+                    conn.commit()
+                from web_api.db_web import record_web_referral_signup
+                record_web_referral_signup(referred_by_int, user.get("full_name") or user.get("email"))
+                # Reload updated user
+                user = get_web_user_by_id(user["id"])
         except Exception as e:
             print(f"Error applying referral sync: {e}")
             
-    # Mask sensitive fields
-    safe_user = dict(user)
-    safe_user.pop("password_hash", None)
-    safe_user.pop("api_key", None)
-    safe_user.pop("api_secret", None)
-    safe_user.pop("api_password", None)
-    safe_user.pop("alpaca_api_key", None)
-    safe_user.pop("alpaca_api_secret", None)
+    # Build safe_user using an explicit allowlist so sensitive credentials/tokens are never leaked
+    _SAFE_USER_FIELDS = (
+        "id", "email", "full_name", "avatar_url", "telegram_chat_id",
+        "is_active", "risk_pct", "stock_risk_pct", "enabled_symbols",
+        "hide_dollars", "custom_equity_type", "custom_equity_value",
+        "active_crypto_strategy", "active_stock_strategy", "source_wallet",
+        "premium_expiry", "referral_credits", "referred_by", "referral_count",
+        "premium_referrals", "total_wins", "total_losses", "cumulative_pnl",
+        "has_open_positions", "created_at", "email_notifications",
+        "email_frequency", "browser_notifications", "bingx_futures_type",
+        "alpaca_start_equity", "coinbase_sandbox", "risk_profile",
+        "investment_goal", "last_login", "cash_balance",
+        "last_portfolio_update", "recommendations_sort_by",
+    )
+    safe_user = {k: user[k] for k in _SAFE_USER_FIELDS if k in user}
+    safe_user["has_developer_api_key"] = bool(user.get("developer_api_key"))
+    safe_user["has_zk_keys"] = bool(user.get("public_key") and user.get("encrypted_private_key"))
     
     safe_user["disabled_strategies"] = database.get_disabled_strategies()
     safe_user["ai_strategy_builder_enabled"] = database.get_config("ai_strategy_builder_enabled", "true") == "true"
@@ -77,18 +87,8 @@ def sync_firebase_user():
     bot_premium_expiry = (tg_user.get("premium_expiry") or 0) if tg_user else 0
     max_expiry = max(web_premium_expiry, bot_premium_expiry)
     
-    is_super_admin = False
-    import os
-    super_admin_id = os.getenv("SUPER_ADMIN_ID") or "1567788633"
-    if super_admin_id:
-        try:
-            super_admin_id = int(super_admin_id)
-            if user.get("telegram_chat_id") == super_admin_id or (tg_user and tg_user.get("telegram_chat_id") == super_admin_id) or user.get("email") == "gilesasp@gmail.com":
-                is_super_admin = True
-        except ValueError:
-            pass
-            
-    is_admin = user.get("is_admin", False) or (tg_user and tg_user.get("is_admin", False)) or is_super_admin
+    from web_api.auth import is_user_admin
+    is_admin = is_user_admin(user)
     safe_user["is_admin"] = is_admin
     safe_user["is_premium"] = max_expiry > now or is_admin
     

@@ -3,7 +3,7 @@ import time
 import requests
 from flask import Blueprint, request, jsonify, g
 import database
-from web_api.auth import require_auth
+from web_api.auth import require_auth, is_user_admin
 from web_api.db_web import update_web_user_wallet
 
 premium_bp = Blueprint('premium', __name__)
@@ -181,13 +181,7 @@ def referral_stats():
 @premium_bp.route('/api/admin/deployment', methods=['GET'])
 @require_auth
 def admin_deployment():
-    user = g.user
-    tg_user = _get_telegram_user(user)
-    
-    is_super_admin = (user.get("telegram_chat_id") == 1567788633 or user.get("email") == "gilesasp@gmail.com")
-    is_admin = user.get("is_admin", False) or (tg_user and tg_user.get("is_admin", False)) or is_super_admin
-    
-    if not is_admin:
+    if not is_user_admin(g.user):
         return jsonify({"error": "Unauthorized"}), 403
 
     import subprocess
@@ -219,13 +213,7 @@ def admin_deployment():
 @premium_bp.route('/api/admin/generate-gift', methods=['POST'])
 @require_auth
 def admin_generate_gift():
-    user = g.user
-    tg_user = _get_telegram_user(user)
-    
-    is_super_admin = (user.get("telegram_chat_id") == 1567788633 or user.get("email") == "gilesasp@gmail.com")
-    is_admin = user.get("is_admin", False) or (tg_user and tg_user.get("is_admin", False)) or is_super_admin
-    
-    if not is_admin:
+    if not is_user_admin(g.user):
         return jsonify({"error": "Unauthorized"}), 403
         
     try:
@@ -256,13 +244,7 @@ def admin_generate_gift():
 @premium_bp.route('/api/admin/users', methods=['GET'])
 @require_auth
 def admin_users():
-    user = g.user
-    tg_user = _get_telegram_user(user)
-    
-    is_super_admin = (user.get("telegram_chat_id") == 1567788633 or user.get("email") == "gilesasp@gmail.com")
-    is_admin = user.get("is_admin", False) or (tg_user and tg_user.get("is_admin", False)) or is_super_admin
-    
-    if not is_admin:
+    if not is_user_admin(g.user):
         return jsonify({"error": "Unauthorized"}), 403
         
     try:
@@ -366,13 +348,7 @@ def admin_users():
 @premium_bp.route('/api/admin/users/<int:user_id>/payments', methods=['GET'])
 @require_auth
 def admin_user_payments(user_id):
-    user = g.user
-    tg_user = _get_telegram_user(user)
-    
-    is_super_admin = (user.get("telegram_chat_id") == 1567788633 or user.get("email") == "gilesasp@gmail.com")
-    is_admin = user.get("is_admin", False) or (tg_user and tg_user.get("is_admin", False)) or is_super_admin
-    
-    if not is_admin:
+    if not is_user_admin(g.user):
         return jsonify({"error": "Unauthorized"}), 403
         
     try:
@@ -385,13 +361,7 @@ def admin_user_payments(user_id):
 @premium_bp.route('/api/admin/users/<user_id>/premium', methods=['PUT'])
 @require_auth
 def admin_update_premium(user_id):
-    user = g.user
-    tg_user = _get_telegram_user(user)
-    
-    is_super_admin = (user.get("telegram_chat_id") == 1567788633 or user.get("email") == "gilesasp@gmail.com")
-    is_admin = user.get("is_admin", False) or (tg_user and tg_user.get("is_admin", False)) or is_super_admin
-    
-    if not is_admin:
+    if not is_user_admin(g.user):
         return jsonify({"error": "Unauthorized"}), 403
         
     data = request.json
@@ -423,13 +393,7 @@ def admin_update_premium(user_id):
 @premium_bp.route('/api/admin/logs', methods=['GET'])
 @require_auth
 def admin_logs():
-    user = g.user
-    tg_user = _get_telegram_user(user)
-    
-    is_super_admin = (user.get("telegram_chat_id") == 1567788633 or user.get("email") == "gilesasp@gmail.com")
-    is_admin = user.get("is_admin", False) or (tg_user and tg_user.get("is_admin", False)) or is_super_admin
-    
-    if not is_admin:
+    if not is_user_admin(g.user):
         return jsonify({"error": "Unauthorized"}), 403
 
     service = request.args.get("service")
@@ -453,13 +417,7 @@ def admin_logs():
 @premium_bp.route('/api/admin/restart', methods=['POST'])
 @require_auth
 def admin_restart():
-    user = g.user
-    tg_user = _get_telegram_user(user)
-    
-    is_super_admin = (user.get("telegram_chat_id") == 1567788633 or user.get("email") == "gilesasp@gmail.com")
-    is_admin = user.get("is_admin", False) or (tg_user and tg_user.get("is_admin", False)) or is_super_admin
-    
-    if not is_admin:
+    if not is_user_admin(g.user):
         return jsonify({"error": "Unauthorized"}), 403
 
     data = request.get_json() or {}
@@ -483,11 +441,7 @@ def admin_restart():
 @premium_bp.route('/api/admin/config', methods=['GET'])
 @require_auth
 def get_admin_config():
-    user = g.user
-    tg_user = _get_telegram_user(user)
-    is_super_admin = (user.get("telegram_chat_id") == 1567788633 or user.get("email") == "gilesasp@gmail.com")
-    is_admin = user.get("is_admin", False) or (tg_user and tg_user.get("is_admin", False)) or is_super_admin
-    if not is_admin:
+    if not is_user_admin(g.user):
         return jsonify({"error": "Unauthorized"}), 403
         
     excluded = database.get_config("excluded_symbols", "")
@@ -497,11 +451,7 @@ def get_admin_config():
 @premium_bp.route('/api/admin/config', methods=['POST'])
 @require_auth
 def update_admin_config():
-    user = g.user
-    tg_user = _get_telegram_user(user)
-    is_super_admin = (user.get("telegram_chat_id") == 1567788633 or user.get("email") == "gilesasp@gmail.com")
-    is_admin = user.get("is_admin", False) or (tg_user and tg_user.get("is_admin", False)) or is_super_admin
-    if not is_admin:
+    if not is_user_admin(g.user):
         return jsonify({"error": "Unauthorized"}), 403
         
     data = request.json or {}

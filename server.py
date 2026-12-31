@@ -52,29 +52,39 @@ import logging
 app.logger.setLevel(logging.INFO)
 app.logger.info("🚀 WebAPI Service Starting Up / Reloading...")
 
-# Configure Flask session secret
-app.secret_key = utils_gcp.get_secret("FLASK_SECRET_KEY") or "metaverse-sherpa-secret-key"
+# Configure Flask session secret (fail fast if missing so we never boot with a hardcoded secret)
+_flask_secret = utils_gcp.get_secret("FLASK_SECRET_KEY") or os.getenv("FLASK_SECRET_KEY")
+if not _flask_secret:
+    raise RuntimeError(
+        "CRITICAL: FLASK_SECRET_KEY could not be loaded from GCP Secret Manager or .env."
+    )
+app.secret_key = _flask_secret
 
 # Enable CORS for frontend origin
-FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")
+FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "").strip()
+_ALLOWED_ORIGINS = [
+    "https://bot.metaversesherpa.io",
+    "https://metaversesherpa.io",
+    "https://www.metaversesherpa.io",
+    "https://www.elliottwaves.ai",
+    "https://elliottwaves.ai",
+]
+if FRONTEND_ORIGIN and FRONTEND_ORIGIN not in _ALLOWED_ORIGINS:
+    _ALLOWED_ORIGINS.append(FRONTEND_ORIGIN)
+if os.getenv("FLASK_ENV") == "development":
+    for _dev_origin in ("http://localhost:5173", "http://127.0.0.1:5173"):
+        if _dev_origin not in _ALLOWED_ORIGINS:
+            _ALLOWED_ORIGINS.append(_dev_origin)
+
 CORS(
     app,
     resources={
         r"/api/*": {
-            "origins": [
-                FRONTEND_ORIGIN,
-                "https://bot.metaversesherpa.io",
-                "https://metaversesherpa.io",
-                "https://www.metaversesherpa.io",
-                "https://www.elliottwaves.ai",
-                "https://elliottwaves.ai",
-                "http://localhost:5173",
-                "http://127.0.0.1:5173"
-            ]
+            "origins": _ALLOWED_ORIGINS
         }
     },
     supports_credentials=True,
-    allow_headers=["Content-Type", "Authorization"]
+    allow_headers=["Content-Type", "Authorization", "X-API-Key"]
 )
 
 _PUBLIC_CACHEABLE_API_PREFIXES = (
@@ -107,8 +117,8 @@ def add_header(response):
         response.headers['Expires'] = '-1'
     return response
 
-# Initialize SocketIO
-socketio = SocketIO(app, cors_allowed_origins="*")
+# Initialize SocketIO with restricted origins matching CORS
+socketio = SocketIO(app, cors_allowed_origins=_ALLOWED_ORIGINS)
 
 def broadcast_trade_update(trade_data):
     """Broadcasts trade updates to connected clients via WebSockets."""
@@ -179,18 +189,20 @@ def favicon_ico():
 # ----------------- Unsubscribe Endpoint -----------------
 @app.route('/unsubscribe', methods=['GET'])
 def unsubscribe_page():
+    from web_api.auth import verify_unsubscribe_token
     email = request.args.get('email', '').strip().lower()
-    if not email:
-        return "<h3>Missing email parameter.</h3>", 400
+    token = request.args.get('token', '').strip()
+    if not email or not verify_unsubscribe_token(email, token):
+        return "<h3>Invalid or expired unsubscribe link.</h3>", 400
         
-    # Update DB
+    # Update DB (works across both SQLite and PostgreSQL; always return 200 to avoid email enumeration)
     from database import db_session
     with db_session() as conn:
         c = conn.cursor()
         c.execute('UPDATE WebUsers SET email_notifications = 0 WHERE email = ?', (email,))
-        success = conn.changes() > 0
+        conn.commit()
         
-    if success:
+    if True:
         return """
         <!DOCTYPE html>
         <html>

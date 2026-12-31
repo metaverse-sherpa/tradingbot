@@ -2,21 +2,9 @@ from flask import Blueprint, request, jsonify, g
 import time
 from database import db_session
 import database
-from web_api.auth import require_auth
+from web_api.auth import require_auth, is_user_admin
 
 faq_bp = Blueprint('faq_bp', __name__)
-
-def is_user_admin(user):
-    if not user: return False
-    tg_id = user.get("telegram_chat_id")
-    tg_user = None
-    if tg_id:
-        try:
-            tg_user = database.get_user(int(tg_id))
-        except:
-            pass
-    is_super_admin = (tg_id == 1567788633 or user.get("email") == "gilesasp@gmail.com")
-    return user.get("is_admin", False) or (tg_user and tg_user.get("is_admin", False)) or is_super_admin
 
 @faq_bp.route('/api/faq', methods=['GET'])
 def get_faqs():

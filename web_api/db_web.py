@@ -65,10 +65,24 @@ def get_web_user_by_google_id(google_id):
         return _decrypt_user_keys(dict(row)) if row else None
 
 def get_web_user_by_developer_api_key(api_key):
+    if not api_key:
+        return None
+    import hashlib
+    key_hash = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
     with db_session() as conn:
         c = conn.cursor()
-        c.execute('SELECT * FROM WebUsers WHERE developer_api_key = ?', (api_key,))
+        c.execute('SELECT * FROM WebUsers WHERE developer_api_key = ?', (key_hash,))
         row = c.fetchone()
+        if not row:
+            # Backward-compatible lookup for legacy plaintext keys; migrate to SHA-256 hash on hit
+            c.execute('SELECT * FROM WebUsers WHERE developer_api_key = ?', (api_key,))
+            row = c.fetchone()
+            if row:
+                try:
+                    c.execute('UPDATE WebUsers SET developer_api_key = ? WHERE id = ?', (key_hash, row['id']))
+                    conn.commit()
+                except Exception:
+                    pass
         return _decrypt_user_keys(dict(row)) if row else None
 
 def get_web_user_by_id(user_id):
