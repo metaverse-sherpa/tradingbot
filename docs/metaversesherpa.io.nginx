@@ -76,8 +76,9 @@ server {
         try_files $uri =404;
     }
 
-    location = /index.html {
-        return 301 https://metaversesherpa.io/;
+    # Redirect ONLY explicit client requests for /index.html -> / (never internal index rewrites!)
+    if ($request_uri ~* "^/index\.html(\?.*)?$") {
+        return 301 https://metaversesherpa.io/$1;
     }
 
     location / {
