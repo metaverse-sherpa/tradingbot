@@ -73,16 +73,25 @@ BENCHMARK_SYMBOLS = {"SPY", "QQQ"}
 STOCK_WATCHLIST = [
     # Benchmarks (used for macro regime, excluded from picks)
     "SPY", "QQQ",
-    # Tech & AI / Semiconductors
-    "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "AVGO", "AMD", "ORCL", "CRM", "ADBE", "PANW", "PLTR", "NFLX",
-    # Financials
-    "BRK-B", "JPM", "V", "MA", "GS", "BLK", "SCHW",
-    # Healthcare
-    "LLY", "UNH", "JNJ", "ABBV", "MRK", "ISRG", "TMO",
-    # Consumer & Retail
-    "COST", "WMT", "HD", "PG", "KO", "PEP", "MCD", "TSLA",
-    # Industrials, Energy & Utilities / REITs
-    "CAT", "GE", "ETN", "LMT", "XOM", "CVX", "NEE", "DUK", "O",
+    # Tech, AI, Cloud & Semiconductors
+    "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "AVGO", "AMD", "ORCL", "CRM", "ADBE",
+    "PANW", "CRWD", "FTNT", "PLTR", "NFLX", "NOW", "INTU", "QCOM", "TXN", "AMAT", "LRCX",
+    "KLAC", "MU", "ANET", "SNPS", "CDNS", "MRVL", "APP", "SHOP", "UBER", "ABNB",
+    # Financials & Payments
+    "BRK-B", "JPM", "V", "MA", "GS", "MS", "BLK", "SCHW", "AXP", "BAC", "C", "SPGI",
+    "ICE", "CB", "PGR", "KKR", "HOOD", "SOFI",
+    # Healthcare & MedTech
+    "LLY", "UNH", "JNJ", "ABBV", "MRK", "ISRG", "TMO", "ABT", "DHR", "SYK", "BSX",
+    "VRTX", "REGN", "AMGN", "GILD", "ELV", "HCA", "ZTS",
+    # Consumer Discretionary & Staples
+    "COST", "WMT", "HD", "LOW", "PG", "KO", "PEP", "MCD", "TSLA", "NKE", "SBUX",
+    "TJX", "BKNG", "CMG", "PM", "CL", "ORLY", "AZO",
+    # Industrials, Aerospace & Defense
+    "CAT", "GE", "GEV", "ETN", "LMT", "RTX", "NOC", "HON", "UNP", "DE", "PH",
+    "TT", "URI", "PWR", "WM", "CTAS",
+    # Energy, Materials, Utilities & REITs
+    "XOM", "CVX", "COP", "SLB", "EOG", "LIN", "SHW", "FCX", "NEE", "DUK", "SO",
+    "CEG", "VST", "O", "AMT", "PLD",
     # Core Income / Defensive ETFs
     "SCHD", "VYM"
 ]
@@ -583,16 +592,87 @@ def _build_market_research_brief(user_id, risk_profile="Moderate", investment_go
 
     spy_30d_ref = float(spy.get("30d_return", 0.0)) if spy else 0.0
 
-    def _mom_quality_score(s):
+    def _compute_quant_score(sym, f_meta):
+        """Deterministic 0-100 multi-factor swing score (Trend + RS vs SPY + RSI + Support/Extension + Volume + Analyst/Signal)."""
+        d = stock_data[sym]
+        sig = signal_lookup.get(sym)
+        score = 0.0
+
+        # 1. Trend structure (0-25 pts)
+        trend = d.get("trend", "")
+        if trend == "Strong Uptrend":
+            score += 25.0
+        elif trend == "Pullback in Uptrend":
+            score += 22.0 if market_regime_code == "RISK_OFF" else 18.0
+        elif trend == "Reversal / Recovering":
+            score += 14.0
+
+        # 2. Relative Strength vs SPY 30d (0-20 pts)
+        rs_vs_spy = float(d.get("30d_return", 0.0)) - spy_30d_ref
+        score += max(0.0, min(20.0, 10.0 + rs_vs_spy))
+
+        # 3. RSI sweet spot (0-15 pts): peak 45-62, penalized if overbought > 66 or collapsing < 32
+        rsi = float(d.get("rsi_14", 50.0))
+        if 45.0 <= rsi <= 62.0:
+            score += 15.0
+        elif 38.0 <= rsi < 45.0 or 62.0 < rsi <= 68.0:
+            score += 10.0
+        elif 30.0 <= rsi < 38.0:
+            score += 6.0
+
+        # 4. Extension / Support proximity vs 50d SMA (0-15 pts)
+        vs50 = float(d.get("pct_vs_sma50", 0.0))
+        if market_regime_code == "RISK_OFF":
+            if -6.0 <= vs50 <= 4.0:
+                score += 15.0
+            elif -12.0 <= vs50 <= 8.0:
+                score += 9.0
+        else:
+            if 0.0 <= vs50 <= 8.0:
+                score += 15.0
+            elif -4.0 <= vs50 < 0.0 or 8.0 < vs50 <= 12.0:
+                score += 10.0
+            elif vs50 > 12.0:
+                score += max(0.0, 6.0 - (vs50 - 12.0) * 0.5)
+
+        # 5. Volume confirmation (0-10 pts)
+        vr = float(d.get("vol_ratio", 1.0))
+        if vr >= 1.15:
+            score += 10.0
+        elif vr >= 0.95:
+            score += 7.0
+        elif vr >= 0.80:
+            score += 5.0
+        else:
+            score += 3.0
+
+        # 6. Analyst upside + Active bot signal (0-15 pts)
+        upside_pts = 5.0  # neutral default when no analyst target
+        if f_meta.get("target_price") and d["price"] > 0:
+            a_upside = ((float(f_meta["target_price"]) - d["price"]) / d["price"]) * 100.0
+            if a_upside >= 18.0:
+                upside_pts = 12.0
+            elif a_upside >= 10.0:
+                upside_pts = 9.0
+            elif a_upside >= 5.0:
+                upside_pts = 5.0
+            else:
+                upside_pts = 0.0
+        if sig:
+            upside_pts = min(15.0, upside_pts + 5.0)
+        score += upside_pts
+
+        return round(max(0.0, min(100.0, score)), 1)
+
+    def _mom_pre_score(s):
         d = stock_data[s]
         ret30 = min(15.0, max(-10.0, float(d.get("30d_return", 0.0))))
         rs_vs_spy = max(-10.0, min(15.0, float(d.get("30d_return", 0.0)) - spy_30d_ref))
         trend_bonus = 6.0 if d.get("trend") == "Strong Uptrend" else (3.0 if d.get("trend") == "Reversal / Recovering" else 0.0)
-        # Prefer healthy RSI around 50-62 over extended > 68
         rsi_pen = max(0.0, float(d.get("rsi_14", 50.0)) - 62.0) * 0.6
         return ret30 + (0.5 * rs_vs_spy) + trend_bonus - rsi_pen
 
-    momentum_stocks = sorted(mom_pool, key=_mom_quality_score, reverse=True)[:12]
+    momentum_stocks = sorted(mom_pool, key=_mom_pre_score, reverse=True)[:16]
 
     # Category B: Quality Pullback / Dip Opportunities (5%-28% off 52w high, RSI 25-62)
     dip_pool = [
@@ -601,11 +681,11 @@ def _build_market_research_brief(user_id, risk_profile="Moderate", investment_go
         and 25.0 <= stock_data[s].get("rsi_14", 50) <= 62.0
         and s not in momentum_stocks
     ]
-    dip_stocks = sorted(dip_pool, key=lambda s: stock_data[s].get("pct_vs_sma200") or -99, reverse=True)[:12]
+    dip_stocks = sorted(dip_pool, key=lambda s: stock_data[s].get("pct_vs_sma200") or -99, reverse=True)[:16]
 
     # Category C: Income & Defensive Leaders (for Conservative, Income, or RISK_OFF regimes)
     is_defensive_goal = (risk_profile.lower() == "conservative" or investment_goal.lower() == "income" or market_regime_code == "RISK_OFF")
-    income_stocks = [s for s in eligible_syms if s in INCOME_DEFENSIVE_SYMBOLS][:12] if is_defensive_goal else []
+    income_stocks = [s for s in eligible_syms if s in INCOME_DEFENSIVE_SYMBOLS][:14] if is_defensive_goal else []
 
     all_selected_raw = list(dict.fromkeys(momentum_stocks + dip_stocks + income_stocks))
     fundamentals = _enrich_candidate_fundamentals(list(dict.fromkeys(all_selected_raw + list(active_rec_symbols))))
@@ -622,9 +702,16 @@ def _build_market_research_brief(user_id, risk_profile="Moderate", investment_go
         if fundamentals.get(s, {}).get("days_to_earnings") is not None
         and int(fundamentals[s]["days_to_earnings"]) <= 7
     }
-    momentum_stocks = [s for s in momentum_stocks if s not in earnings_blackout_syms][:10]
-    dip_stocks = [s for s in dip_stocks if s not in earnings_blackout_syms][:10]
-    income_stocks = [s for s in income_stocks if s not in earnings_blackout_syms][:10]
+
+    # Score all passing candidates with our deterministic 0-100 Quant Score and send only the top setups to Gemini
+    quant_scores = {
+        s: _compute_quant_score(s, fundamentals.get(s, {}))
+        for s in all_selected_raw
+        if s not in earnings_blackout_syms
+    }
+    momentum_stocks = sorted([s for s in momentum_stocks if s not in earnings_blackout_syms], key=lambda s: quant_scores.get(s, 0), reverse=True)[:8]
+    dip_stocks = sorted([s for s in dip_stocks if s not in earnings_blackout_syms], key=lambda s: quant_scores.get(s, 0), reverse=True)[:7]
+    income_stocks = sorted([s for s in income_stocks if s not in earnings_blackout_syms], key=lambda s: quant_scores.get(s, 0), reverse=True)[:6]
     all_selected = list(dict.fromkeys(momentum_stocks + dip_stocks + income_stocks))
 
     def format_candidate(sym):
@@ -636,6 +723,7 @@ def _build_market_research_brief(user_id, risk_profile="Moderate", investment_go
         div_str = f"Div={f['dividend_yield']}%" if f.get("dividend_yield") else "Div=0%"
         rs_30d = round(float(d.get("30d_return", 0.0)) - spy_30d_ref, 1)
         vol_ratio = d.get("vol_ratio", 1.0)
+        q_score = quant_scores.get(sym, 0.0)
         analyst_str = ""
         if f.get("target_price") and d["price"] > 0:
             upside = ((float(f["target_price"]) - d["price"]) / d["price"]) * 100.0
@@ -644,7 +732,7 @@ def _build_market_research_brief(user_id, risk_profile="Moderate", investment_go
         earn_str = f" | ⚠️ EarningsIn={earn_days}d" if earn_days is not None and earn_days <= 21 else ""
         sma200_str = f"vs200d={d['pct_vs_sma200']:+.1f}%" if d.get("pct_vs_sma200") is not None else "vs200d=N/A"
         line = (
-            f"  {sym} [{sector}]: Price=${d['price']} | 7d={d['7d_return']:+.1f}% | 30d={d['30d_return']:+.1f}% (RS_vs_SPY={rs_30d:+.1f}%) | "
+            f"  {sym} [{sector}] [QuantScore={q_score:.0f}/100]: Price=${d['price']} | 7d={d['7d_return']:+.1f}% | 30d={d['30d_return']:+.1f}% (RS_vs_SPY={rs_30d:+.1f}%) | "
             f"Vol5d/20d={vol_ratio:.2f}x | Trend={d['trend']} (vs50d={d['pct_vs_sma50']:+.1f}%, {sma200_str}) | RSI14={d['rsi_14']} | "
             f"ATR14={d['atr_pct']}% (${d['atr_14']}) | 20dLow=${d['swing_low_20d']} | "
             f"52wHigh=${d['52w_high']} ({d['pct_from_52w_high']:+.1f}%) | {pe_str} | {div_str}{analyst_str}{earn_str}"
@@ -2476,20 +2564,32 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
             raw_stock_recs = recommendations.get("stocks", [])
             validated_stock_recs = []
 
-            # Hard Python post-validation: verify real symbols, swing-appropriate ATR stop-loss, >= 2:1 R:R, and exact math
+            # Hard Python post-validation: verify real symbols, sector cap, analyst/earnings/trend gates, ATR stop-loss, & >= 2:1 R:R
             min_sl_pct = 0.06 if is_income else 0.07
             max_sl_pct = 0.25 if is_speculative else 0.20
             max_tp_pct = 1.00 if is_speculative else 0.65
+            MAX_PER_SECTOR = 3
 
+            # Compute current sector counts across remaining active picks (excluding any just closed by AI)
+            sector_counts = collections.Counter()
+            for r in active_to_review:
+                r_sym = str(r["symbol"]).upper()
+                if r_sym in closed_syms:
+                    continue
+                r_sec = (_ASSET_META_CACHE.get(r_sym) or {}).get("sector") or "Other"
+                sector_counts[r_sec] += 1
+
+            seen_validated_syms = set()
             for rec in raw_stock_recs:
                 sym = str(rec.get("symbol", "")).strip().upper()
-                if not sym or sym in BENCHMARK_SYMBOLS:
+                if not sym or sym in BENCHMARK_SYMBOLS or sym in seen_validated_syms:
                     continue
                 # Reject hallucinated tickers not present in our market brief
                 if valid_candidate_syms and sym not in valid_candidate_syms:
                     continue
 
                 cand_metrics = stock_lookup.get(sym, {})
+                cand_meta = _ASSET_META_CACHE.get(sym) or {}
                 entry_price = float(cand_metrics.get("price") or 0.0)
                 if entry_price <= 0.0:
                     try:
@@ -2497,6 +2597,26 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
                     except Exception:
                         entry_price = 0.0
                 if entry_price <= 0.0:
+                    continue
+
+                # Hard Gate A: 7-day earnings blackout double-check
+                earn_days = cand_meta.get("days_to_earnings")
+                if earn_days is not None and int(earn_days) <= 7:
+                    continue
+
+                # Hard Gate B: Reject Downtrend stocks in BULLISH regimes
+                if market_regime_code == "BULLISH" and cand_metrics.get("trend") == "Downtrend":
+                    continue
+
+                # Hard Gate C: Analyst target sanity (reject if Wall Street consensus is below current price without an active bot signal)
+                analyst_target = float(cand_meta.get("target_price") or 0.0)
+                has_active_signal = bool(rec.get("is_active_signal"))
+                if analyst_target > 0 and analyst_target < entry_price and not has_active_signal:
+                    continue
+
+                # Hard Gate D: Sector concentration cap (max 3 active picks per sector)
+                cand_sector = cand_meta.get("sector") or "Other"
+                if cand_sector not in ("Other", "N/A", "ETF / Index") and sector_counts[cand_sector] >= MAX_PER_SECTOR:
                     continue
 
                 atr_14 = float(cand_metrics.get("atr_14") or (entry_price * 0.025))
@@ -2526,10 +2646,12 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
                     stop_loss = entry_price - max_sl_dist
                 stop_loss = round(max(0.01, stop_loss), 2)
 
-                # 2. Validate / enforce minimum 2.0:1 Reward-to-Risk ratio & realistic ceiling
+                # 2. Validate / enforce minimum 2.0:1 Reward-to-Risk ratio & realistic ceiling (grounded in AnalystTarget when available)
                 risk_per_share = entry_price - stop_loss
                 min_target = entry_price + (2.0 * risk_per_share)
                 max_target = entry_price * (1.0 + max_tp_pct)
+                if analyst_target > min_target:
+                    max_target = min(max_target, analyst_target * 1.25)
                 if target_price <= entry_price or target_price < min_target:
                     target_price = min(min_target, max_target)
                 elif target_price > max_target:
@@ -2548,6 +2670,8 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
                 rec["_validated_entry"] = round(entry_price, 2)
                 rec["_validated_target"] = target_price
                 rec["_validated_sl"] = stop_loss
+                seen_validated_syms.add(sym)
+                sector_counts[cand_sector] += 1
                 validated_stock_recs.append(rec)
 
             recommendations = {

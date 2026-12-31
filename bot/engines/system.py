@@ -525,13 +525,12 @@ async def fetch_premium_open_trades(tg_user, asset_class, stock_prices_cache=Non
 
 async def daily_recommendations_generator_engine(application):
     """
-    Daily loop to pre-generate AI recommendations for all 9 combinations of Risk Profile & Investment Goal.
-    Runs once a day at 01:00 AM EST.
+    Weekday loop to pre-generate AI recommendations for active US equities profiles.
+    Runs once per trading day (Mon-Fri) at 04:30 PM EST right after market close using fresh closing bars.
     """
     logger.debug("⏳ Starting Daily Recommendations Generator Engine...")
     
     # Only pre-generate AI recommendations for the winning combinations:
-    # Crypto focus: Conservative & Income
     # US Equities focus (stocks only)
     target_combinations = [
         ("Moderate", "Speculation"),
@@ -541,9 +540,11 @@ async def daily_recommendations_generator_engine(application):
         try:
             tz = ZoneInfo('US/Eastern')
             now = datetime.now(tz)
-            # Find next target: 01:00 AM EST
-            target = now.replace(hour=1, minute=0, second=0, microsecond=0)
+            # Find next weekday target: 04:30 PM EST (fresh daily close + news)
+            target = now.replace(hour=16, minute=30, second=0, microsecond=0)
             if now >= target:
+                target += timedelta(days=1)
+            while target.weekday() >= 5:
                 target += timedelta(days=1)
                 
             wait_time = (target - now).total_seconds()
@@ -1129,11 +1130,11 @@ async def recommendations_resolution_engine(application):
                                     if entry_price > 0.0:
                                         peak_gain_pct = ((eval_high - entry_price) / entry_price) * 100.0
                                         if peak_gain_pct >= 30.0:
-                                            step_sl = round(entry_price * 1.18, 2)
+                                            step_sl = round(entry_price * 1.20, 2)
                                         elif peak_gain_pct >= 20.0:
                                             step_sl = round(entry_price * 1.10, 2)
-                                        elif peak_gain_pct >= 10.0:
-                                            step_sl = round(entry_price * 1.01, 2)
+                                        elif peak_gain_pct >= 12.0:
+                                            step_sl = round(entry_price * 1.02, 2)
                                         else:
                                             step_sl = 0.0
                                         if step_sl > new_sl:
