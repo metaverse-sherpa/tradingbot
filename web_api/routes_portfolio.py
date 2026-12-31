@@ -440,7 +440,7 @@ def _get_speculative_market_data():
 
     return new_stocks
 
-def _build_market_research_brief(user_id, risk_profile="Moderate", investment_goal="Growth"):
+def _build_market_research_brief(user_id, risk_profile="Moderate", investment_goal="Growth", expanded_pool=False):
     """Build a global, profile-tailored US equities quant research brief (does NOT leak a single user's personal holdings)."""
     # 1. Get cached market data
     with _MARKET_DATA_LOCK:
@@ -709,9 +709,12 @@ def _build_market_research_brief(user_id, risk_profile="Moderate", investment_go
         for s in all_selected_raw
         if s not in earnings_blackout_syms
     }
-    momentum_stocks = sorted([s for s in momentum_stocks if s not in earnings_blackout_syms], key=lambda s: quant_scores.get(s, 0), reverse=True)[:8]
-    dip_stocks = sorted([s for s in dip_stocks if s not in earnings_blackout_syms], key=lambda s: quant_scores.get(s, 0), reverse=True)[:7]
-    income_stocks = sorted([s for s in income_stocks if s not in earnings_blackout_syms], key=lambda s: quant_scores.get(s, 0), reverse=True)[:6]
+    cat_a_limit = 14 if expanded_pool else 8
+    cat_b_limit = 10 if expanded_pool else 7
+    cat_c_limit = 8 if expanded_pool else 6
+    momentum_stocks = sorted([s for s in momentum_stocks if s not in earnings_blackout_syms], key=lambda s: quant_scores.get(s, 0), reverse=True)[:cat_a_limit]
+    dip_stocks = sorted([s for s in dip_stocks if s not in earnings_blackout_syms], key=lambda s: quant_scores.get(s, 0), reverse=True)[:cat_b_limit]
+    income_stocks = sorted([s for s in income_stocks if s not in earnings_blackout_syms], key=lambda s: quant_scores.get(s, 0), reverse=True)[:cat_c_limit]
     all_selected = list(dict.fromkeys(momentum_stocks + dip_stocks + income_stocks))
 
     def format_candidate(sym):
@@ -2358,7 +2361,10 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
                 print(f"[AI Recs] Reset active picks error: {reset_err}")
 
         # Build the quant US equities market research brief (global, not biased by one user's personal holdings)
-        research_brief, stock_lookup, valid_candidate_syms, market_regime_code = _build_market_research_brief(user_id, risk_profile, investment_goal)
+        force_fill_mode = bool(override_target_count is not None and is_admin)
+        research_brief, stock_lookup, valid_candidate_syms, market_regime_code = _build_market_research_brief(
+            user_id, risk_profile, investment_goal, expanded_pool=force_fill_mode
+        )
 
         # Regime-aware target roster size (unless admin explicitly overrides target count, e.g. force 10 on rescan)
         if override_target_count is not None and is_admin:
@@ -2475,6 +2481,11 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
             if should_review_active else
             "2. ACTIVE PICK REVIEW (`close_recommendations`): Weekly rotation review is NOT due today. Leave `close_recommendations` as an empty list `[]` and focus strictly on selecting high-conviction new picks to fill open slots.\n"
         )
+        quality_rule = (
+            f"3. ADMIN FORCE-RESCAN MODE: Select the {TARGET_ACTIVE_STOCK_RECS} to {suggested_new_count} BEST ranked, sector-diversified setups from the brief (prioritizing highest QuantScore, clean trend/support, >= 2:1 R:R, and no bearish news) so we fill a full {TARGET_ACTIVE_STOCK_RECS}-position roster.\n"
+            if force_fill_mode else
+            "3. QUALITY OVER QUOTA (PERMISSION TO PASS): Only select A-grade setups that pass EVERY rule below. If fewer candidates qualify, return fewer stocks (or even `[]`) — NEVER pad the roster with mediocre picks just to fill slots.\n"
+        )
         system_instruction = (
             "You are a senior quantitative US equities portfolio analyst AI for Metaverse Sherpa. "
             f"Current Macro Regime: {market_regime_code} (Target active roster cap: {TARGET_ACTIVE_STOCK_RECS} positions; currently {current_active_count} active). "
@@ -2485,7 +2496,7 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
             "IMPORTANT STRATEGY & RISK MANAGEMENT RULES:\n"
             "1. Base your analysis ONLY on the US equities listed in the brief below. NEVER invent tickers or fabricate numbers.\n"
             f"{review_rule}"
-            "3. QUALITY OVER QUOTA (PERMISSION TO PASS): Only select A-grade setups that pass EVERY rule below. If fewer candidates qualify, return fewer stocks (or even `[]`) — NEVER pad the roster with mediocre picks just to fill slots.\n"
+            f"{quality_rule}"
             "4. ADAPT TO MACRO REGIME & RELATIVE STRENGTH: Read MACRO MARKET REGIME (SPY/QQQ) and `RS_vs_SPY` / `Vol5d/20d`. In Bullish regimes, prioritize Category A leaders with positive `RS_vs_SPY` and healthy volume (`Vol5d/20d >= 0.9x`). In Pullback/Risk-Off regimes, favor Category B quality dips and Category C defensive leaders.\n"
             "5. STRICT SECTOR DIVERSIFICATION: Check `Active Sector Exposure` in the brief. Never exceed 2-3 total active positions in the same sector (including existing active picks).\n"
             "6. ADVERSARIAL DISQUALIFIERS (REJECT AUTOMATICALLY): Disqualify any candidate that has (a) bearish recent Alpaca News (guidance cut, downgrade, SEC/legal probe, dilutive offering), (b) `AnalystTarget` below current price or < +8% upside (unless backed by a confirmed breakout & active bot signal), (c) `EarningsIn <= 7d`, or (d) overbought/extended readings (`RSI14 > 68` or chasing a vertical spike). Before selecting any stock, explicitly state its `key_risk` / invalidation level.\n"

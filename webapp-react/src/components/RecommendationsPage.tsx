@@ -250,7 +250,9 @@ const RecommendationsPage: React.FC = () => {
   const fetchRecommendations = useCallback(async (showRefresh = false) => {
     if (showRefresh) setRefreshing(true);
     try {
-      const url = showRefresh ? '/portfolio/recommendations?force=true' : '/portfolio/recommendations';
+      const url = showRefresh
+        ? `/portfolio/recommendations?force=true&_t=${Date.now()}`
+        : '/portfolio/recommendations';
       const res = await api.get(url);
       setRecommendations(res.data?.recommendations || []);
       fetchPendingTrades();
