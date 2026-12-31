@@ -161,11 +161,10 @@ def require_auth(f):
             decoded_token = _verify_firebase_token_cached(token)
             email = decoded_token.get("email")
             uid = decoded_token.get("uid")
+            email_verified = bool(decoded_token.get("email_verified", False))
             
             if not email:
                 return jsonify({"error": "Invalid token: Email missing"}), 401
-            if not decoded_token.get("email_verified", False):
-                return jsonify({"error": "Email verification required"}), 403
         except Exception as e:
             err_msg = str(e)
             if "expired" in err_msg.lower():
@@ -177,7 +176,13 @@ def require_auth(f):
         # Fetch user from PostgreSQL
         try:
             user = get_web_user_by_email(email)
-            if not user:
+            if user:
+                existing_uid = user.get("google_id")
+                # Block unverified accounts from claiming an existing account bound to a different Firebase UID
+                if existing_uid and existing_uid != uid and not email_verified:
+                    return jsonify({"error": "Email verification required"}), 403
+                database.record_web_last_login(user["id"])
+            else:
                 # Dynamically provision user record locally in PostgreSQL if they exist in Firebase but not in DB
                 with database.db_session() as conn:
                     c = conn.cursor()
@@ -189,8 +194,6 @@ def require_auth(f):
                     ''', (email.strip().lower(), uid, full_name, created_at, 1, created_at))
                     conn.commit()
                 user = get_web_user_by_email(email)
-            else:
-                database.record_web_last_login(user["id"])
                 
             g.user = user
         except Exception as db_err:
@@ -237,13 +240,19 @@ def require_auth_web(f):
             decoded_token = _verify_firebase_token_cached(token)
             email = decoded_token.get("email")
             uid = decoded_token.get("uid")
+            email_verified = bool(decoded_token.get("email_verified", False))
             
-            if not email or not decoded_token.get("email_verified", False):
+            if not email:
                 return redirect('/')
                 
             # Fetch user from PostgreSQL
             user = get_web_user_by_email(email)
-            if not user:
+            if user:
+                existing_uid = user.get("google_id")
+                if existing_uid and existing_uid != uid and not email_verified:
+                    return redirect('/')
+                database.record_web_last_login(user["id"])
+            else:
                 # Dynamically provision user record locally in PostgreSQL if they exist in Firebase but not in DB
                 with database.db_session() as conn:
                     c = conn.cursor()
@@ -255,8 +264,6 @@ def require_auth_web(f):
                     ''', (email.strip().lower(), uid, full_name, created_at, 1, created_at))
                     conn.commit()
                 user = get_web_user_by_email(email)
-            else:
-                database.record_web_last_login(user["id"])
                 
             g.user = user
         except Exception as e:
