@@ -56,11 +56,7 @@ def is_user_admin(user) -> bool:
     )
     super_admin_id_str = str(super_admin_id_val).strip()
 
-    super_admin_email_val = (
-        utils_gcp.get_secret("SUPER_ADMIN_EMAIL")
-        or os.getenv("SUPER_ADMIN_EMAIL", "")
-    )
-    super_admin_email_env = str(super_admin_email_val).strip().lower()
+    super_admin_email_env = os.getenv("SUPER_ADMIN_EMAIL", "").strip().lower()
 
     tg_id = user.get("telegram_chat_id")
     if tg_id is not None and super_admin_id_str:
