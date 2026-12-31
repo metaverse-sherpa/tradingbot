@@ -71,22 +71,37 @@ def settings_alpaca():
     update_web_user_alpaca_keys(g.user["id"], api_key, api_secret, endpoint)
     return jsonify({"message": "Alpaca Stock keys saved successfully"}), 200
 
+def _resolve_pref(data, user, key, default):
+    val = data.get(key)
+    if val is not None and val != "":
+        return val
+    user_val = user.get(key)
+    if user_val is not None and user_val != "":
+        return user_val
+    return default
+
 @settings_bp.route('/api/settings/preferences', methods=['POST'])
 @require_auth
 def settings_preferences():
     data = request.json or {}
-    risk_pct = float(data.get("risk_pct", g.user.get("risk_pct", 2.0)))
-    stock_risk_pct = float(data.get("stock_risk_pct", g.user.get("stock_risk_pct", 2.0)))
-    custom_equity_type = data.get("custom_equity_type", g.user.get("custom_equity_type", "all"))
-    custom_equity_value = data.get("custom_equity_value")
-    if custom_equity_value is not None:
-        custom_equity_value = float(custom_equity_value)
-    hide_dollars = bool(data.get("hide_dollars", g.user.get("hide_dollars", False)))
+    try:
+        risk_pct = float(_resolve_pref(data, g.user, "risk_pct", 2.0))
+        stock_risk_pct = float(_resolve_pref(data, g.user, "stock_risk_pct", 2.0))
+        if "custom_equity_value" in data:
+            raw_cev = data.get("custom_equity_value")
+        else:
+            raw_cev = g.user.get("custom_equity_value")
+        custom_equity_value = float(raw_cev) if (raw_cev is not None and raw_cev != "") else None
+    except (TypeError, ValueError):
+        return jsonify({"error": "Invalid numeric value in trading preferences"}), 400
+
+    custom_equity_type = _resolve_pref(data, g.user, "custom_equity_type", "all")
+    hide_dollars = bool(_resolve_pref(data, g.user, "hide_dollars", False))
     
     # Notification preferences
-    email_notifications = bool(data.get("email_notifications", g.user.get("email_notifications", True)))
-    email_frequency = data.get("email_frequency", g.user.get("email_frequency", "realtime"))
-    browser_notifications = bool(data.get("browser_notifications", g.user.get("browser_notifications", True)))
+    email_notifications = bool(_resolve_pref(data, g.user, "email_notifications", True))
+    email_frequency = _resolve_pref(data, g.user, "email_frequency", "realtime")
+    browser_notifications = bool(_resolve_pref(data, g.user, "browser_notifications", True))
     
     risk_profile = data.get("risk_profile")
     investment_goal = data.get("investment_goal")
