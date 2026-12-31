@@ -82,7 +82,8 @@ def check_payment():
             start_date = max(now, current_expiry)
             new_expiry = start_date + (30 * 86400)
             
-            database.mark_payment_processed(valid_tx_hash, user["id"], start_date, new_expiry)
+            if not database.mark_payment_processed(valid_tx_hash, user["id"], start_date, new_expiry):
+                return jsonify({"message": "This payment transaction has already been processed."}), 409
             
             with database.db_session() as conn:
                 c = conn.cursor()

@@ -95,7 +95,12 @@ def translate_query(sql):
             table = match.group(1)
             cols = match.group(2)
             vals = match.group(3)
-            pkey = "key" if table.lower() == "config" else "code"
+            if table.lower() == "config":
+                pkey = "key"
+            elif table.lower() == "processedpayments":
+                pkey = "tx_hash"
+            else:
+                pkey = "code"
             sql = f"INSERT INTO {table} ({cols}) VALUES ({vals}) ON CONFLICT ({pkey}) DO NOTHING"
 
     # 5. Translate SQLite INSERT OR REPLACE -> Postgres ON CONFLICT DO UPDATE

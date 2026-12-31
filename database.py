@@ -3241,13 +3241,18 @@ def is_payment_processed(tx_hash):
         return c.fetchone() is not None
 
 def mark_payment_processed(tx_hash, user_id, start_date, end_date):
-    """Mark a transaction as processed and store dates."""
+    """Atomically claim a transaction hash as processed. Returns True if newly claimed, False if already processed."""
     import time
     now_ts = int(time.time())
     with db_session() as conn:
         c = conn.cursor()
-        c.execute("INSERT OR IGNORE INTO ProcessedPayments (tx_hash, user_id, timestamp, start_date, end_date) VALUES (?, ?, ?, ?, ?)", (tx_hash, user_id, now_ts, start_date, end_date))
+        c.execute(
+            "INSERT OR IGNORE INTO ProcessedPayments (tx_hash, user_id, timestamp, start_date, end_date) VALUES (?, ?, ?, ?, ?)",
+            (tx_hash, user_id, now_ts, start_date, end_date)
+        )
+        claimed = (c.rowcount or 0) > 0
         conn.commit()
+        return claimed
 
 def get_user_payments(user_id):
     """Get all processed payments for a specific user."""
