@@ -419,7 +419,14 @@ const RecommendationsPage: React.FC = () => {
     "💾 Step 4/4: Finalizing recommendations & updating database records..."
   ];
 
-  const handleGenerateBuys = async () => {
+  const handleGenerateBuys = async (resetActive = false) => {
+    if (resetActive) {
+      const ok = window.confirm(
+        `Close all currently active AI recommendations at their live prices and run a fresh scan for the 10 best new picks?`
+      );
+      if (!ok) return;
+    }
+
     setGenerating(true);
     setGenStep(1);
     setElapsedSeconds(0);
@@ -439,17 +446,19 @@ const RecommendationsPage: React.FC = () => {
       const res = await api.post('/portfolio/good-buys', {
         risk_profile: currentRiskProfile,
         investment_goal: currentInvestmentGoal,
-        force_regenerate: true
+        force_regenerate: true,
+        ...(resetActive ? { reset_active: true, target_count: 10 } : {})
       });
       await fetchRecommendations(true);
 
-      const returnedRecs = res.data?.recommendations?.stocks || [];
-      const cryptoRecs = res.data?.recommendations?.crypto || [];
-      const totalFound = returnedRecs.length + cryptoRecs.length;
+      const insertedCount = res.data?.inserted_count ?? (res.data?.recommendations?.stocks?.length || 0);
+      const closedCountRes = res.data?.closed_count ?? (res.data?.closed_recommendations?.length || 0);
 
       setGenNotification({
         type: 'success',
-        text: `✅ AI Recommendations updated successfully! Generated ${totalFound} fresh buy ideas for ${currentRiskProfile} / ${currentInvestmentGoal}.`
+        text: resetActive
+          ? `✅ Closed ${closedCountRes} active pick${closedCountRes === 1 ? '' : 's'} at live prices and added ${insertedCount} fresh AI picks!`
+          : `✅ AI Recommendations updated successfully! Added ${insertedCount} fresh buy idea${insertedCount === 1 ? '' : 's'} for ${currentRiskProfile} / ${currentInvestmentGoal}.`
       });
     } catch (err: any) {
       console.error("Failed to generate good buys", err);
@@ -782,14 +791,24 @@ const RecommendationsPage: React.FC = () => {
                 ]}
               />
               {user?.is_admin && (
-                <button
-                  onClick={handleGenerateBuys}
-                  disabled={generating || refreshing}
-                  className="flex items-center justify-center p-2 text-gray-400 hover:text-cyan-400 hover:bg-white/5 rounded-lg transition-colors shrink-0 disabled:opacity-50"
-                  title="Re-run AI Recommendation Algorithm (Admin Only)"
-                >
-                  <RefreshCw size={18} className={generating || refreshing ? 'animate-spin text-cyan-400' : ''} />
-                </button>
+                <>
+                  <button
+                    onClick={() => handleGenerateBuys(false)}
+                    disabled={generating || refreshing}
+                    className="flex items-center justify-center p-2 text-gray-400 hover:text-cyan-400 hover:bg-white/5 rounded-lg transition-colors shrink-0 disabled:opacity-50"
+                    title="Re-run AI Recommendation Algorithm (Admin Only)"
+                  >
+                    <RefreshCw size={18} className={generating || refreshing ? 'animate-spin text-cyan-400' : ''} />
+                  </button>
+                  <button
+                    onClick={() => handleGenerateBuys(true)}
+                    disabled={generating || refreshing}
+                    className="px-3 py-2 text-[11px] font-bold uppercase tracking-wider text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-xl transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                    title="Close all active picks at live prices and scan for 10 fresh picks (Admin Only)"
+                  >
+                    Reset & Rescan (10)
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -905,7 +924,7 @@ const RecommendationsPage: React.FC = () => {
               There aren't currently any active recommendations tracked for {riskProfile} & {investmentGoal}.
             </p>
             <button
-              onClick={handleGenerateBuys}
+              onClick={() => handleGenerateBuys(false)}
               disabled={generating}
               className="flex items-center justify-center gap-2 bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white px-6 py-3 rounded-xl text-sm font-black transition-all uppercase tracking-wider shadow-lg shadow-cyan-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
             >

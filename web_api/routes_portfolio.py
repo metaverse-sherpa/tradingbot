@@ -2245,7 +2245,7 @@ def check_action_plan_item(analysis_id):
     return jsonify({"success": True}), 200
 
 
-def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, force_regenerate=False, is_admin=False):
+def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, force_regenerate=False, is_admin=False, reset_active=False, override_target_count=None):
     cache_key = f"good_buys_{risk_profile}_{investment_goal}"
     
     cached_data_str = get_config(cache_key)
@@ -2307,17 +2307,68 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
         if "good_buys" in analysis_data and not is_admin and not force_regenerate:
              pass 
 
+        now_ts = int(time.time())
+        reset_closed_summary = []
+
+        # Optional Admin Reset: close all currently active stock picks at live prices BEFORE building the brief
+        if reset_active and is_admin:
+            try:
+                with db_session() as conn:
+                    c = conn.cursor()
+                    c.execute('''
+                        SELECT id, symbol, entry_price, current_price, rationale
+                        FROM AIRecommendations
+                        WHERE status = 'active' AND LOWER(category) = 'stock' AND risk_profile = ? AND investment_goal = ?
+                    ''', (risk_profile, investment_goal))
+                    to_reset = [dict(r) for r in c.fetchall()]
+
+                if to_reset:
+                    reset_syms = [str(r["symbol"]).upper() for r in to_reset]
+                    live_reset_map = get_cached_prices(reset_syms, ["stock"] * len(reset_syms))
+                    with db_session() as conn:
+                        c = conn.cursor()
+                        for r in to_reset:
+                            sym = str(r["symbol"]).upper()
+                            ep = float(r.get("entry_price") or 0)
+                            lp, _ = live_reset_map.get(f"{sym}_stock", (None, 0.0))
+                            exit_p = float(lp or r.get("current_price") or ep)
+                            if exit_p <= 0:
+                                exit_p = ep
+                            pnl_pct = ((exit_p - ep) / ep * 100.0) if ep > 0 else 0.0
+                            close_status = "ai_closed_profit" if exit_p >= ep else "ai_closed_loss"
+                            existing_rat = str(r.get("rationale") or "").strip()
+                            updated_rat = f"{existing_rat}\n\n[Closed for fresh AI rescan @ ${exit_p:.2f} ({pnl_pct:+.2f}%)]".strip()
+                            c.execute('''
+                                UPDATE AIRecommendations
+                                SET current_price = ?, status = ?, closed_at = ?, rationale = ?
+                                WHERE id = ? AND status = 'active'
+                            ''', (round(exit_p, 2), close_status, now_ts, updated_rat, r["id"]))
+                            reset_closed_summary.append({
+                                "symbol": sym,
+                                "status": close_status,
+                                "entry_price": round(ep, 2),
+                                "exit_price": round(exit_p, 2),
+                                "pnl_pct": round(pnl_pct, 2),
+                                "reason": "Closed for fresh AI strategy rescan.",
+                            })
+                        conn.commit()
+                    # Reset weekly review timer since we are starting a fresh roster
+                    update_config(f"ai_rec_last_review_{risk_profile}_{investment_goal}", str(now_ts))
+            except Exception as reset_err:
+                print(f"[AI Recs] Reset active picks error: {reset_err}")
+
         # Build the quant US equities market research brief (global, not biased by one user's personal holdings)
         research_brief, stock_lookup, valid_candidate_syms, market_regime_code = _build_market_research_brief(user_id, risk_profile, investment_goal)
 
-        # Regime-aware target roster size (scale down exposure in Neutral / Risk-Off markets instead of forcing 10 longs)
-        if market_regime_code == "RISK_OFF":
+        # Regime-aware target roster size (unless admin explicitly overrides target count, e.g. force 10 on rescan)
+        if override_target_count is not None and is_admin:
+            TARGET_ACTIVE_STOCK_RECS = max(1, min(15, int(override_target_count)))
+        elif market_regime_code == "RISK_OFF":
             TARGET_ACTIVE_STOCK_RECS = 5
         elif market_regime_code == "NEUTRAL":
             TARGET_ACTIVE_STOCK_RECS = 8
         else:
             TARGET_ACTIVE_STOCK_RECS = 10
-        now_ts = int(time.time())
 
         # Load currently active stock recommendations for AI review (determine if any should be closed/rotated)
         active_to_review = []
@@ -2388,10 +2439,10 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
                 "status_code": 200
             }
 
-        # Allow Gemini to propose enough new picks to reach TARGET_ACTIVE_STOCK_RECS (plus replacements if reviewing)
-        extra_replacement_buffer = min(3, current_active_count) if should_review_active else 0
+        # Allow Gemini to propose enough new picks to reach TARGET_ACTIVE_STOCK_RECS (plus buffer for Python validation gates)
+        extra_replacement_buffer = min(3, current_active_count) if should_review_active else (3 if reset_active else 0)
         suggested_new_count = max(2, TARGET_ACTIVE_STOCK_RECS - current_active_count + extra_replacement_buffer)
-        suggested_new_count = min(10, suggested_new_count)
+        suggested_new_count = min(14 if reset_active else 10, suggested_new_count)
 
         is_speculative = (risk_profile.lower() == "aggressive" and investment_goal.lower() == "speculation")
         is_income = (risk_profile.lower() == "conservative" or investment_goal.lower() == "income")
@@ -2762,7 +2813,8 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
 
             return {
                 "recommendations": recommendations,
-                "closed_recommendations": closed_summary,
+                "closed_recommendations": reset_closed_summary + closed_summary,
+                "closed_count": len(reset_closed_summary) + len(closed_summary),
                 "inserted_recommendations": inserted_summary,
                 "inserted_count": inserted_count,
                 "status_code": 200
@@ -2781,13 +2833,21 @@ def good_buys():
     risk_profile = data.get("risk_profile") or g.user.get("risk_profile") or "Moderate"
     investment_goal = data.get("investment_goal") or g.user.get("investment_goal") or "Growth"
     force_regenerate = data.get("force_regenerate", False)
+    reset_active = bool(data.get("reset_active", False))
+    target_count = data.get("target_count")
+    admin_flag = is_user_admin(g.user)
+
+    if (reset_active or target_count is not None) and not admin_flag:
+        return jsonify({"error": "Admin permission required for reset/rescan."}), 403
 
     result = generate_and_cache_recommendations(
         user_id=user_id,
         risk_profile=risk_profile,
         investment_goal=investment_goal,
         force_regenerate=force_regenerate,
-        is_admin=is_user_admin(g.user)
+        is_admin=admin_flag,
+        reset_active=reset_active,
+        override_target_count=target_count if admin_flag else None,
     )
     
     status_code = result.pop("status_code", 200)
