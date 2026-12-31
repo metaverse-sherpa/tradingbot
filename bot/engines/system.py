@@ -1094,21 +1094,6 @@ async def recommendations_resolution_engine(application):
                                 eval_low = price if created_recently else low_price
                                 eval_high = price if created_recently else high_price
 
-                                # Multi-step trailing stop logic (only ratchets UP, never down)
-                                new_sl = sl
-                                if entry_price > 0.0:
-                                    peak_gain_pct = ((eval_high - entry_price) / entry_price) * 100.0
-                                    if peak_gain_pct >= 30.0:
-                                        step_sl = round(entry_price * 1.18, 2)
-                                    elif peak_gain_pct >= 20.0:
-                                        step_sl = round(entry_price * 1.10, 2)
-                                    elif peak_gain_pct >= 10.0:
-                                        step_sl = round(entry_price * 1.01, 2)
-                                    else:
-                                        step_sl = 0.0
-                                    if step_sl > new_sl:
-                                        new_sl = step_sl
-
                                 # Timeframe expiry for stale "zombie" picks
                                 tf_lower = est_timeframe.lower()
                                 if "1-3" in tf_lower or "1-2" in tf_lower:
@@ -1119,11 +1104,17 @@ async def recommendations_resolution_engine(application):
                                     max_age_days = 185
                                 is_expired = created_at > 0 and (now_ts - created_at) > (max_age_days * 86400)
 
-                                if eval_low <= new_sl and new_sl > 0:
-                                    status = 'hit_stop_loss'
+                                # Evaluate exits against the EXISTING stop-loss first so a same-day High
+                                # cannot ratchet SL up and retroactively stop out against an earlier same-day Low.
+                                new_sl = sl
+                                if sl > 0 and eval_low <= sl:
+                                    if entry_price > 0.0 and sl >= entry_price:
+                                        status = 'hit_trailing_stop'
+                                    else:
+                                        status = 'hit_stop_loss'
                                     closed_at = now_ts
-                                    final_price = round(new_sl, 2)
-                                elif eval_high >= target and target > 0:
+                                    final_price = round(sl, 2)
+                                elif target > 0 and eval_high >= target:
                                     status = 'hit_target'
                                     closed_at = now_ts
                                     # Realistic limit TP fill at target_price (not inflated intraday spike)
@@ -1132,6 +1123,21 @@ async def recommendations_resolution_engine(application):
                                     status = 'expired'
                                     closed_at = now_ts
                                     final_price = round(price, 2)
+                                else:
+                                    # Multi-step trailing stop logic (only ratchets UP, never down)
+                                    # Applied only while still active so it protects subsequent checks/bars
+                                    if entry_price > 0.0:
+                                        peak_gain_pct = ((eval_high - entry_price) / entry_price) * 100.0
+                                        if peak_gain_pct >= 30.0:
+                                            step_sl = round(entry_price * 1.18, 2)
+                                        elif peak_gain_pct >= 20.0:
+                                            step_sl = round(entry_price * 1.10, 2)
+                                        elif peak_gain_pct >= 10.0:
+                                            step_sl = round(entry_price * 1.01, 2)
+                                        else:
+                                            step_sl = 0.0
+                                        if step_sl > new_sl:
+                                            new_sl = step_sl
                                     
                                 c.execute('''
                                     UPDATE AIRecommendations 
@@ -1145,6 +1151,8 @@ async def recommendations_resolution_engine(application):
                                     sym_clean = yf_sym.replace('-USD', '')
                                     if status == 'hit_target':
                                         verb = "hit Target Price!"
+                                    elif status == 'hit_trailing_stop':
+                                        verb = "hit Trailing Stop (profit locked)!"
                                     elif status == 'expired':
                                         verb = "expired (timeframe reached)."
                                     else:

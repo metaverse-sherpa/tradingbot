@@ -483,7 +483,7 @@ def _build_market_research_brief(user_id, risk_profile="Moderate", investment_go
                 active_rec_lines.append(f"{s_u} (Entry ${row[1]}, Target ${row[2]}, SL ${row[3]})")
 
             c.execute(
-                "SELECT symbol FROM AIRecommendations WHERE LOWER(status) IN ('hit_stop_loss', 'stopped_out', 'loss') AND created_at >= ?",
+                "SELECT symbol FROM AIRecommendations WHERE LOWER(status) IN ('hit_stop_loss', 'stopped_out', 'loss') AND (current_price < entry_price OR current_price IS NULL) AND created_at >= ?",
                 (cooldown_cutoff,)
             )
             for row in c.fetchall():
@@ -505,7 +505,7 @@ def _build_market_research_brief(user_id, risk_profile="Moderate", investment_go
                     if ep > 0 and cp > 0:
                         ret = ((cp - ep) / ep) * 100.0
                         returns.append(ret)
-                        if str(st_r).lower() == 'hit_target' or ret > 0:
+                        if str(st_r).lower() in ('hit_target', 'hit_trailing_stop', 'ai_closed_profit') or ret >= 0:
                             wins += 1
                         if best_pair is None or ret > best_pair[1]:
                             best_pair = (sym_r, ret)
@@ -527,6 +527,7 @@ def _build_market_research_brief(user_id, risk_profile="Moderate", investment_go
     # 4. Macro Market Regime via real SPY & QQQ technicals
     spy = core_stock_data.get("SPY") or stock_data.get("SPY")
     qqq = core_stock_data.get("QQQ") or stock_data.get("QQQ")
+    market_regime_code = "NEUTRAL"
     if spy:
         spy_7d = spy.get("7d_return", 0.0)
         spy_30d = spy.get("30d_return", 0.0)
@@ -534,11 +535,14 @@ def _build_market_research_brief(user_id, risk_profile="Moderate", investment_go
         spy_rsi = spy.get("rsi_14", 50.0)
         qqq_str = f" | QQQ 30d: {qqq['30d_return']:+.1f}% ({qqq['trend']})" if qqq else ""
         if spy_7d >= 1.5 and spy_trend in ("Strong Uptrend", "Reversal / Recovering"):
+            market_regime_code = "BULLISH"
             market_regime = f"BULLISH MOMENTUM (SPY 7d: {spy_7d:+.1f}%, 30d: {spy_30d:+.1f}%, RSI: {spy_rsi}, {spy_trend}{qqq_str}) - Favor trend-following breakouts & quality leaders"
         elif spy_7d <= -1.5 or spy_trend == "Downtrend":
-            market_regime = f"PULLBACK / RISK-OFF (SPY 7d: {spy_7d:+.1f}%, 30d: {spy_30d:+.1f}%, RSI: {spy_rsi}, {spy_trend}{qqq_str}) - Prioritize Pullback/Dip value, defensive quality, & ATR-buffered support stops"
+            market_regime_code = "RISK_OFF"
+            market_regime = f"PULLBACK / RISK-OFF (SPY 7d: {spy_7d:+.1f}%, 30d: {spy_30d:+.1f}%, RSI: {spy_rsi}, {spy_trend}{qqq_str}) - Prioritize Pullback/Dip value, defensive quality, & reduced exposure (max 5 positions)"
         else:
-            market_regime = f"NEUTRAL / CONSOLIDATION (SPY 7d: {spy_7d:+.1f}%, 30d: {spy_30d:+.1f}%, RSI: {spy_rsi}, {spy_trend}{qqq_str}) - Favor selective high-conviction setups near support with strong R:R"
+            market_regime_code = "NEUTRAL"
+            market_regime = f"NEUTRAL / CONSOLIDATION (SPY 7d: {spy_7d:+.1f}%, 30d: {spy_30d:+.1f}%, RSI: {spy_rsi}, {spy_trend}{qqq_str}) - Favor selective high-conviction setups near support with strong R:R (max 8 positions)"
     else:
         avg_7d = sum(d.get("7d_return", 0.0) for d in stock_data.values()) / max(1, len(stock_data))
         market_regime = f"BROAD MARKET (Avg 7d: {avg_7d:+.1f}%)"
@@ -546,27 +550,53 @@ def _build_market_research_brief(user_id, risk_profile="Moderate", investment_go
     # 5. Select candidate buckets & enrich with cached fundamentals
     eligible_syms = [s for s in stock_data.keys() if s not in excluded_symbols]
 
-    # Category A: Momentum Leaders (above 50d SMA, not wildly overbought RSI < 78)
-    mom_pool = [s for s in eligible_syms if stock_data[s].get("pct_vs_sma50", -99) > 0 and stock_data[s].get("rsi_14", 50) < 78]
-    if len(mom_pool) < 8:
+    # Category A: Non-extended Momentum Leaders (above 50d SMA, RSI <= 68, <= 12% above 50d SMA to avoid chasing parabolic spikes)
+    mom_pool = [
+        s for s in eligible_syms
+        if 0 < stock_data[s].get("pct_vs_sma50", -99) <= 12.0
+        and stock_data[s].get("rsi_14", 50) <= 68.0
+    ]
+    if len(mom_pool) < 6:
+        mom_pool = [s for s in eligible_syms if stock_data[s].get("pct_vs_sma50", -99) > 0 and stock_data[s].get("rsi_14", 50) < 75.0]
+    if len(mom_pool) < 6:
         mom_pool = eligible_syms
-    momentum_stocks = sorted(mom_pool, key=lambda s: stock_data[s].get("30d_return", 0), reverse=True)[:10]
 
-    # Category B: Quality Pullback / Dip Opportunities (5%-25% off 52w high, RSI 30-60)
+    def _mom_quality_score(s):
+        d = stock_data[s]
+        ret30 = min(15.0, max(-10.0, float(d.get("30d_return", 0.0))))
+        trend_bonus = 6.0 if d.get("trend") == "Strong Uptrend" else (3.0 if d.get("trend") == "Reversal / Recovering" else 0.0)
+        # Prefer healthy RSI around 50-62 over extended > 68
+        rsi_pen = max(0.0, float(d.get("rsi_14", 50.0)) - 62.0) * 0.6
+        return ret30 + trend_bonus - rsi_pen
+
+    momentum_stocks = sorted(mom_pool, key=_mom_quality_score, reverse=True)[:12]
+
+    # Category B: Quality Pullback / Dip Opportunities (5%-28% off 52w high, RSI 25-62)
     dip_pool = [
         s for s in eligible_syms
         if -28.0 <= stock_data[s].get("pct_from_52w_high", 0) <= -5.0
         and 25.0 <= stock_data[s].get("rsi_14", 50) <= 62.0
         and s not in momentum_stocks
     ]
-    dip_stocks = sorted(dip_pool, key=lambda s: stock_data[s].get("pct_vs_sma200") or -99, reverse=True)[:10]
+    dip_stocks = sorted(dip_pool, key=lambda s: stock_data[s].get("pct_vs_sma200") or -99, reverse=True)[:12]
 
-    # Category C: Income & Defensive Leaders (for Conservative or Income goals)
-    is_defensive_goal = (risk_profile.lower() == "conservative" or investment_goal.lower() == "income")
+    # Category C: Income & Defensive Leaders (for Conservative, Income, or RISK_OFF regimes)
+    is_defensive_goal = (risk_profile.lower() == "conservative" or investment_goal.lower() == "income" or market_regime_code == "RISK_OFF")
     income_stocks = [s for s in eligible_syms if s in INCOME_DEFENSIVE_SYMBOLS][:12] if is_defensive_goal else []
 
+    all_selected_raw = list(dict.fromkeys(momentum_stocks + dip_stocks + income_stocks))
+    fundamentals = _enrich_candidate_fundamentals(all_selected_raw)
+
+    # Hard global 7-day earnings blackout filter (prevents binary earnings gap-downs across all profiles)
+    earnings_blackout_syms = {
+        s for s in all_selected_raw
+        if fundamentals.get(s, {}).get("days_to_earnings") is not None
+        and int(fundamentals[s]["days_to_earnings"]) <= 7
+    }
+    momentum_stocks = [s for s in momentum_stocks if s not in earnings_blackout_syms][:10]
+    dip_stocks = [s for s in dip_stocks if s not in earnings_blackout_syms][:10]
+    income_stocks = [s for s in income_stocks if s not in earnings_blackout_syms][:10]
     all_selected = list(dict.fromkeys(momentum_stocks + dip_stocks + income_stocks))
-    fundamentals = _enrich_candidate_fundamentals(all_selected)
 
     def format_candidate(sym):
         d = stock_data[sym]
@@ -610,9 +640,12 @@ def _build_market_research_brief(user_id, risk_profile="Moderate", investment_go
     if cooldown_symbols:
         brief_lines.append(f"=== 14-DAY STOP-LOSS COOLDOWN (EXCLUDED) ===\n  {', '.join(sorted(cooldown_symbols))}")
         brief_lines.append("")
+    if earnings_blackout_syms:
+        brief_lines.append(f"=== 7-DAY EARNINGS BLACKOUT (EXCLUDED) ===\n  {', '.join(sorted(earnings_blackout_syms))}")
+        brief_lines.append("")
 
     brief_lines.append("=== US EQUITIES CANDIDATES ===")
-    brief_lines.append("--- CATEGORY A: MOMENTUM & TREND LEADERS (Above 50d SMA, RSI < 78) ---")
+    brief_lines.append("--- CATEGORY A: NON-EXTENDED MOMENTUM & TREND LEADERS (Above 50d SMA, <= 12% extended, RSI <= 68) ---")
     for sym in momentum_stocks:
         brief_lines.append(format_candidate(sym))
 
@@ -627,7 +660,7 @@ def _build_market_research_brief(user_id, risk_profile="Moderate", investment_go
         for sym in income_stocks:
             brief_lines.append(format_candidate(sym))
 
-    return "\n".join(brief_lines), stock_data, set(all_selected)
+    return "\n".join(brief_lines), stock_data, set(all_selected), market_regime_code
 
 def get_stock_prices(symbols):
     """Fetch batch stock prices from Alpaca snapshots API using system credentials."""
@@ -2153,9 +2186,15 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
              pass 
 
         # Build the quant US equities market research brief (global, not biased by one user's personal holdings)
-        research_brief, stock_lookup, valid_candidate_syms = _build_market_research_brief(user_id, risk_profile, investment_goal)
+        research_brief, stock_lookup, valid_candidate_syms, market_regime_code = _build_market_research_brief(user_id, risk_profile, investment_goal)
 
-        TARGET_ACTIVE_STOCK_RECS = 10
+        # Regime-aware target roster size (scale down exposure in Neutral / Risk-Off markets instead of forcing 10 longs)
+        if market_regime_code == "RISK_OFF":
+            TARGET_ACTIVE_STOCK_RECS = 5
+        elif market_regime_code == "NEUTRAL":
+            TARGET_ACTIVE_STOCK_RECS = 8
+        else:
+            TARGET_ACTIVE_STOCK_RECS = 10
         now_ts = int(time.time())
 
         # Load currently active stock recommendations for AI review (determine if any should be closed/rotated)
@@ -2176,6 +2215,7 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
         # Fetch fresh live prices for active picks so AI reviews real current P&L
         active_review_lines = []
         active_live_prices = {}
+        has_urgent_review_trigger = False
         if active_to_review:
             active_syms = [str(r["symbol"]).upper() for r in active_to_review]
             live_map = get_cached_prices(active_syms, ["stock"] * len(active_syms))
@@ -2188,6 +2228,8 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
                 active_live_prices[sym] = round(float(lp), 2)
                 pnl_pct = ((lp - ep) / ep * 100.0) if ep > 0 else 0.0
                 days_open = max(0, int((now_ts - int(r.get("created_at") or now_ts)) / 86400))
+                if days_open >= 90 or pnl_pct <= -10.0:
+                    has_urgent_review_trigger = True
                 tech = stock_lookup.get(sym, {})
                 tech_str = (
                     f" | Trend={tech.get('trend')} | RSI14={tech.get('rsi_14')} | 30d={tech.get('30d_return', 0):+.1f}%"
@@ -2199,8 +2241,34 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
                 )
 
         current_active_count = len(active_to_review)
-        # Allow Gemini to propose enough new picks to reach TARGET_ACTIVE_STOCK_RECS (plus replacements for any it closes)
-        suggested_new_count = max(3, TARGET_ACTIVE_STOCK_RECS - current_active_count + min(3, current_active_count))
+
+        # Throttle AI rotation reviews to weekly (every 7 days) unless an urgent trigger or over-cap regime shift occurs.
+        # This prevents daily churn that cuts healthy setups early before reaching targets.
+        review_ts_key = f"ai_rec_last_review_{risk_profile}_{investment_goal}"
+        try:
+            last_review_ts = int(float(get_config(review_ts_key) or 0))
+        except Exception:
+            last_review_ts = 0
+        days_since_review = (now_ts - last_review_ts) / 86400.0 if last_review_ts > 0 else 999.0
+        should_review_active = bool(active_to_review) and (
+            days_since_review >= 7.0
+            or has_urgent_review_trigger
+            or current_active_count > TARGET_ACTIVE_STOCK_RECS
+        )
+
+        # If roster is already at/above regime target and no weekly/urgent review is due, skip unnecessary daily churn
+        if not should_review_active and current_active_count >= TARGET_ACTIVE_STOCK_RECS:
+            return {
+                "recommendations": cached_recommendations or {"stocks": [], "crypto": []},
+                "closed_recommendations": [],
+                "inserted_recommendations": [],
+                "inserted_count": 0,
+                "status_code": 200
+            }
+
+        # Allow Gemini to propose enough new picks to reach TARGET_ACTIVE_STOCK_RECS (plus replacements if reviewing)
+        extra_replacement_buffer = min(3, current_active_count) if should_review_active else 0
+        suggested_new_count = max(2, TARGET_ACTIVE_STOCK_RECS - current_active_count + extra_replacement_buffer)
         suggested_new_count = min(10, suggested_new_count)
 
         is_speculative = (risk_profile.lower() == "aggressive" and investment_goal.lower() == "speculation")
@@ -2218,36 +2286,47 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
             )
 
         active_review_block = ""
-        if active_review_lines:
+        if active_review_lines and should_review_active:
             active_review_block = (
-                "\n--- ACTIVE RECOMMENDATIONS TO REVIEW (CURRENTLY OPEN) ---\n"
+                "\n--- ACTIVE RECOMMENDATIONS TO REVIEW (WEEKLY / TRIGGERED REVIEW) ---\n"
                 + "\n".join(active_review_lines)
                 + "\n"
             )
 
-        # Construct the AI Prompt (100% US Equities, quant-grounded, with active-pick review + 10-pick roster)
+        # Construct the AI Prompt (100% US Equities, quant-grounded, regime-aware roster cap)
+        review_rule = (
+            "2. ACTIVE PICK REVIEW (`close_recommendations`): Review each open pick in `ACTIVE RECOMMENDATIONS TO REVIEW`. "
+            "Recommend closing an active pick ONLY if (a) its technical trend broke down into a clear Downtrend with weak 30d momentum, "
+            "(b) it has been open > 90 days with stalled progress, or (c) we are over the regime position cap and need to trim the weakest setup. "
+            "Do NOT close healthy setups or normal short-term pullbacks prematurely — let winners run toward targets.\n"
+            if should_review_active else
+            "2. ACTIVE PICK REVIEW (`close_recommendations`): Weekly rotation review is NOT due today. Leave `close_recommendations` as an empty list `[]` and focus strictly on selecting high-conviction new picks to fill open slots.\n"
+        )
         system_instruction = (
             "You are a senior quantitative US equities portfolio analyst AI for Metaverse Sherpa. "
-            f"Your job has TWO parts: (A) Review our {current_active_count} currently active US equity recommendations and decide if any should be closed early (locking in profit or cutting stalled/broken setups), and (B) Select fresh sector-diversified US equity / ETF ideas so our active roster reaches {TARGET_ACTIVE_STOCK_RECS} high-conviction positions.\n\n"
+            f"Current Macro Regime: {market_regime_code} (Target active roster cap: {TARGET_ACTIVE_STOCK_RECS} positions; currently {current_active_count} active). "
+            f"Your job is to: (A) {'Review our active picks for weekly/triggered rotation' if should_review_active else 'Keep existing healthy active picks untouched'}, "
+            f"and (B) Select fresh sector-diversified US equity / ETF ideas so our active roster reaches up to {TARGET_ACTIVE_STOCK_RECS} high-conviction positions.\n\n"
             f"Target Risk Profile: '{risk_profile}'\n"
             f"Target Investment Goal: '{investment_goal}'\n\n"
             "IMPORTANT STRATEGY & RISK MANAGEMENT RULES:\n"
             "1. Base your analysis ONLY on the US equities listed in the brief below. NEVER invent tickers or fabricate numbers.\n"
-            "2. ACTIVE PICK REVIEW (`close_recommendations`): Review each open pick in `ACTIVE RECOMMENDATIONS TO REVIEW`. Recommend closing an active pick ONLY if (a) its technical trend broke down (Downtrend / weak 30d momentum), (b) it has been open > 90 days with stalled progress and better opportunities exist, or (c) it has strong gains that should be locked in ahead of resistance/regime shift. Leave strong, healthy setups open.\n"
-            "3. ADAPT TO MACRO REGIME: Read the MACRO MARKET REGIME section (SPY/QQQ trend & RSI). In Pullback/Risk-Off regimes, favor Category B dips and defensive quality. In Bullish regimes, favor Category A trend leaders.\n"
-            "4. BALANCED & SECTOR-DIVERSIFIED SELECTION: Pick new stocks across diverse sectors (shown in [Sector] brackets), complementing the remaining active picks. Avoid overbought names (RSI14 > 75) or falling knives unless justified by strong valuation/support.\n"
-            "5. TECHNICAL STOP-LOSS PLACEMENT: Place `stop_loss` below the `20dLow` or ~1.8-2.5x `ATR14` below current price — never arbitrary round numbers or tighter than 1.5x ATR14.\n"
+            f"{review_rule}"
+            "3. ADAPT TO MACRO REGIME: Read the MACRO MARKET REGIME section (SPY/QQQ trend & RSI). In Pullback/Risk-Off regimes, favor Category B dips and Category C defensive quality, and keep exposure selective. In Bullish regimes, favor Category A non-extended trend leaders.\n"
+            "4. BALANCED & SECTOR-DIVERSIFIED SELECTION: Pick new stocks across diverse sectors (shown in [Sector] brackets), complementing the remaining active picks. Avoid overbought names (RSI14 > 68) or falling knives unless justified by strong valuation/support.\n"
+            "5. SWING-APPROPRIATE TECHNICAL STOP-LOSS: Place `stop_loss` below the `20dLow` or ~2.5-3.0x `ATR14` below current price (at least 7% or 2.0x ATR14 away for standard 3-6 month swings; at least 6% or 2.0x ATR14 for conservative/income) so normal multi-week volatility does not whip out valid setups.\n"
             "6. STRICT RISK-TO-REWARD (MINIMUM 2:1 R:R): Upside from current price to `target_price` MUST be at least 2.0x the downside to `stop_loss`. Ground `target_price` in `52wHigh`, `AnalystTarget`, and trend momentum.\n"
-            "7. Assets marked with ⚡ ACTIVE BOT SIGNAL have confirmed algorithmic momentum — prioritize them when their technicals & R:R align.\n"
-            "8. Calculate `expected_growth_pct` (number) accurately from current price to `target_price`, and provide a realistic `estimated_timeframe` (e.g., '3-6 Months').\n"
+            "7. GLOBAL EARNINGS BLACKOUT: NEVER initiate new entries with `EarningsIn <= 7d` (binary earnings risk) regardless of risk profile.\n"
+            "8. Assets marked with ⚡ ACTIVE BOT SIGNAL have confirmed algorithmic momentum — prioritize them when their technicals & R:R align.\n"
+            "9. Calculate `expected_growth_pct` (number) accurately from current price to `target_price`, and provide a realistic `estimated_timeframe` (e.g., '3-6 Months').\n"
         )
         if is_speculative:
             system_instruction += (
-                "9. **AGGRESSIVE/SPECULATION OVERRIDE**: Favor high-beta momentum/breakout equities with larger projected upside (25-60%+) and shorter timeframes ('1-3 Months'), while still honoring >= 2:1 R:R.\n"
+                "10. **AGGRESSIVE/SPECULATION OVERRIDE**: Favor high-beta momentum/breakout equities with larger projected upside (25-60%+) and shorter timeframes ('1-3 Months'), while still honoring >= 2:1 R:R and the 7-day earnings blackout.\n"
             )
         elif is_income:
             system_instruction += (
-                "9. **INCOME/CONSERVATIVE OVERRIDE**: Prioritize Category C defensive & dividend-paying leaders (strong Div %, lower ATR14 %, reasonable FwdP/E) with steady 3-12 Month total-return targets. Avoid initiating new entries with `EarningsIn <= 7d` to prevent binary earnings risk.\n"
+                "10. **INCOME/CONSERVATIVE OVERRIDE**: Prioritize Category C defensive & dividend-paying leaders (strong Div %, lower ATR14 %, reasonable FwdP/E) with steady 3-12 Month total-return targets.\n"
             )
 
         system_instruction += (
@@ -2296,11 +2375,13 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
             clean_json_str = raw_json_str.strip().replace("```json", "").replace("```", "")
             recommendations = json.loads(clean_json_str)
 
-            # 1. Process AI-recommended closes first and record realized P&L in AIRecommendations
-            ai_closes_raw = recommendations.get("close_recommendations") or []
+            # 1. Process AI-recommended closes ONLY when weekly/triggered review is active
+            ai_closes_raw = recommendations.get("close_recommendations") or [] if should_review_active else []
             closed_summary = []
             active_by_sym = {str(r["symbol"]).upper(): r for r in active_to_review}
             closed_syms = set()
+            if should_review_active:
+                update_config(review_ts_key, str(now_ts))
 
             if isinstance(ai_closes_raw, list) and ai_closes_raw and active_by_sym:
                 with db_session() as conn:
@@ -2344,9 +2425,10 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
             raw_stock_recs = recommendations.get("stocks", [])
             validated_stock_recs = []
 
-            # Hard Python post-validation: verify real symbols, ATR-aware stop-loss, >= 2:1 R:R, and exact math
-            max_sl_pct = 0.25 if is_speculative else 0.18
-            max_tp_pct = 1.00 if is_speculative else 0.60
+            # Hard Python post-validation: verify real symbols, swing-appropriate ATR stop-loss, >= 2:1 R:R, and exact math
+            min_sl_pct = 0.06 if is_income else 0.07
+            max_sl_pct = 0.25 if is_speculative else 0.20
+            max_tp_pct = 1.00 if is_speculative else 0.65
 
             for rec in raw_stock_recs:
                 sym = str(rec.get("symbol", "")).strip().upper()
@@ -2381,11 +2463,11 @@ def generate_and_cache_recommendations(user_id, risk_profile, investment_goal, f
                 except ValueError:
                     stop_loss = 0.0
 
-                # 1. Validate / clamp stop_loss (must be below entry, at least 1.5x ATR or 4% away, at most max_sl_pct away)
-                min_sl_dist = max(entry_price * 0.04, atr_14 * 1.5)
+                # 1. Validate / clamp stop_loss (must be below entry, at least 2.0x ATR or 7% away for swings, at most max_sl_pct away)
+                min_sl_dist = max(entry_price * min_sl_pct, atr_14 * 2.0)
                 max_sl_dist = entry_price * max_sl_pct
                 if stop_loss <= 0 or stop_loss >= entry_price:
-                    stop_loss = min(swing_low_20d * 0.99, entry_price - (2.0 * atr_14))
+                    stop_loss = min(swing_low_20d * 0.98, entry_price - (2.5 * atr_14))
                 sl_dist = entry_price - stop_loss
                 if sl_dist < min_sl_dist:
                     stop_loss = entry_price - min_sl_dist
@@ -2746,18 +2828,23 @@ def get_tracked_recommendations():
     stock_stats["total"] = len([r for r in all_recs if r["category"] == "stock"])
     crypto_stats["total"] = len([r for r in all_recs if r["category"] == "crypto"])
 
-    # Stock win rate (counts hit_target, ai_closed_profit, and profitable expired closes as wins)
+    # Stock win rate (counts hit_target, hit_trailing_stop, ai_closed_profit, and profitable expired/legacy trailing stops as wins)
     closed_stock_count = len(closed_stocks)
     if closed_stock_count > 0:
+        def _is_profitable_close(rec):
+            ep = float(rec.get("entry_price") or 0)
+            cp = float(rec.get("current_price") or 0)
+            return ep > 0 and cp >= ep
+
         hits = len([
             r for r in closed_stocks
-            if r["status"] in ("hit_target", "ai_closed_profit")
-            or (r["status"] == "expired" and float(r.get("current_price") or 0) >= float(r.get("entry_price") or 0))
+            if r["status"] in ("hit_target", "hit_trailing_stop", "ai_closed_profit")
+            or (r["status"] in ("expired", "hit_stop_loss") and _is_profitable_close(r))
         ])
         stops = len([
             r for r in closed_stocks
-            if r["status"] in ("hit_stop_loss", "ai_closed_loss")
-            or (r["status"] == "expired" and float(r.get("current_price") or 0) < float(r.get("entry_price") or 0))
+            if r["status"] == "ai_closed_loss"
+            or (r["status"] in ("expired", "hit_stop_loss") and not _is_profitable_close(r))
         ])
         stock_stats["hits"] = hits
         stock_stats["stops"] = stops

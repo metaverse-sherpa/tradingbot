@@ -548,14 +548,16 @@ const RecommendationsPage: React.FC = () => {
   // Compute stats locally (matching backend win/loss classification & Signals page theoretical portfolio replay)
   const totalRecs = filteredRecs.length;
   const closedCount = pastRecs.length;
+  const isProfitableClose = (r: any) =>
+    Number(r.entry_price || 0) > 0 && Number(r.current_price || 0) >= Number(r.entry_price || 0);
   const isWinRec = (r: any) =>
     r.status === 'hit_target' ||
+    r.status === 'hit_trailing_stop' ||
     r.status === 'ai_closed_profit' ||
-    (r.status === 'expired' && Number(r.current_price || 0) >= Number(r.entry_price || 0));
+    ((r.status === 'expired' || r.status === 'hit_stop_loss') && isProfitableClose(r));
   const isLossRec = (r: any) =>
-    r.status === 'hit_stop_loss' ||
     r.status === 'ai_closed_loss' ||
-    (r.status === 'expired' && Number(r.current_price || 0) < Number(r.entry_price || 0));
+    ((r.status === 'expired' || r.status === 'hit_stop_loss') && !isProfitableClose(r));
 
   const hits = pastRecs.filter(isWinRec).length;
   const stops = pastRecs.filter(isLossRec).length;
@@ -596,7 +598,8 @@ const RecommendationsPage: React.FC = () => {
     const r = ev.rec;
     const entry = Number(r.entry_price || 0);
     const sl = Number(r.stop_loss || 0);
-    const rawSlDist = sl > 0 && entry > 0 ? Math.abs(entry - sl) / entry : 0.07;
+    // If stop_loss was ratcheted >= entry by a trailing stop, fall back to 8% default initial risk distance
+    const rawSlDist = sl > 0 && entry > 0 && sl < entry ? (entry - sl) / entry : 0.08;
     const slDist = Math.max(0.01, Math.min(0.50, rawSlDist));
 
     if (ev.type === 'open') {
@@ -621,8 +624,20 @@ const RecommendationsPage: React.FC = () => {
       let retPct = 0;
       if (r.status === 'hit_target' && target > 0) {
         retPct = (target - pos.entry) / pos.entry;
+      } else if (r.status === 'hit_trailing_stop') {
+        const exitPrice = curr > 0 ? curr : sl;
+        retPct = exitPrice > 0 ? (exitPrice - pos.entry) / pos.entry : 0;
       } else if (r.status === 'hit_stop_loss') {
-        retPct = -pos.slDist;
+        if (curr > 0 && curr >= pos.entry) {
+          // Legacy profitable trailing-stop exit stored as hit_stop_loss
+          retPct = (curr - pos.entry) / pos.entry;
+        } else if (sl > 0 && sl < pos.entry) {
+          retPct = (sl - pos.entry) / pos.entry;
+        } else if (curr > 0) {
+          retPct = (curr - pos.entry) / pos.entry;
+        } else {
+          retPct = -pos.slDist;
+        }
       } else if (curr > 0) {
         retPct = (curr - pos.entry) / pos.entry;
       }
@@ -1291,13 +1306,21 @@ const RecommendationsPage: React.FC = () => {
                         <td className="px-6 py-4">
                           {(() => {
                             const st = String(rec.status || '').toLowerCase();
+                            const profitableExit =
+                              Number(rec.entry_price || 0) > 0 &&
+                              Number(rec.current_price || 0) >= Number(rec.entry_price || 0);
+                            const isTrailingWin =
+                              st === 'hit_trailing_stop' || (st === 'hit_stop_loss' && profitableExit);
                             const isWin =
                               st === 'hit_target' ||
+                              isTrailingWin ||
                               st === 'ai_closed_profit' ||
-                              (st === 'expired' && Number(rec.current_price || 0) >= Number(rec.entry_price || 0));
+                              (st === 'expired' && profitableExit);
                             const label =
                               st === 'hit_target'
                                 ? 'Target Hit'
+                                : isTrailingWin
+                                ? 'Trailing Stop (+)'
                                 : st === 'ai_closed_profit'
                                 ? 'AI Closed (+)'
                                 : st === 'ai_closed_loss'
