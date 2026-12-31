@@ -111,9 +111,11 @@ def _render_closed_signals_section():
     )
 
 
-def generate_ssr_html(path: str) -> str:
+def generate_ssr_html(path: str):
+    """Returns (html_str, status_code) for search engine & AI crawlers."""
     clean_path = "/" + path.strip("/") if path and path.strip("/") else "/"
     canonical = f"{APP_ORIGIN}{clean_path}" if clean_path != "/" else f"{APP_ORIGIN}/"
+    status_code = 200
 
     title = "Automated Stock Trading Bot for US Equities | Metaverse Sherpa"
     description = (
@@ -328,22 +330,28 @@ def generate_ssr_html(path: str) -> str:
                 f"<section><h2>Frequently Asked Questions</h2>{faq_html}</section></article>"
             )
         else:
-            body_html = f"<h1>{esc(title)}</h1><p>{esc(description)}</p>"
+            status_code = 404
+            title = f"Page Not Found | {BRAND_NAME}"
+            description = "The requested guide or page was not found on Metaverse Sherpa."
+            body_html = f"<h1>404 — Page Not Found</h1><p>This page no longer exists. Explore our <a href=\"{APP_ORIGIN}/guides\">Automated Trading Guides</a> or <a href=\"{APP_ORIGIN}/strategies/sherpa-velocity\">Sherpa Velocity Strategy</a>.</p>"
     else:
-        body_html = f"<h1>{esc(title)}</h1><p>{esc(description)}</p>"
+        status_code = 404
+        title = f"Page Not Found | {BRAND_NAME}"
+        description = "The requested page was not found on Metaverse Sherpa."
+        body_html = f"<h1>404 — Page Not Found</h1><p>This page no longer exists. Explore <a href=\"{APP_ORIGIN}/\">Metaverse Sherpa</a>, our <a href=\"{APP_ORIGIN}/strategies/sherpa-velocity\">Sherpa Velocity Strategy</a>, or our <a href=\"{APP_ORIGIN}/guides\">Automated Trading Guides</a>.</p>"
 
     schema_scripts = "\n    ".join(
         f'<script type="application/ld+json">{json.dumps(s)}</script>' for s in schemas
     )
 
-    return f"""<!DOCTYPE html>
+    html_doc = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{esc(title)}</title>
     <meta name="description" content="{esc(description)}">
-    <link rel="canonical" href="{esc(canonical)}">
+    {f'<meta name="robots" content="noindex, nofollow">' if status_code == 404 else f'<link rel="canonical" href="{esc(canonical)}">'}
     <link rel="icon" type="image/svg+xml" href="/favicon.svg">
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="ard" href="/.well-known/ard.json" type="application/json">
@@ -379,3 +387,4 @@ def generate_ssr_html(path: str) -> str:
 </body>
 </html>
 """
+    return html_doc, status_code
