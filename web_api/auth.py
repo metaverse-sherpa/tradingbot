@@ -41,19 +41,31 @@ def verify_unsubscribe_token(email: str, token: str) -> bool:
 
 
 def is_user_admin(user) -> bool:
-    """Centralized admin check backed by DB role and environment-configured super admin."""
+    """Centralized admin check backed by DB role, GCP Secret Manager, and env-configured super admin."""
     if not user:
         return False
     if user.get("is_admin"):
         return True
 
-    super_admin_id_env = os.getenv("SUPER_ADMIN_ID", "").strip()
-    super_admin_email_env = os.getenv("SUPER_ADMIN_EMAIL", "").strip().lower()
+    from bot.config import SUPER_ADMIN_ID as DEFAULT_SUPER_ADMIN_ID
+
+    super_admin_id_val = (
+        utils_gcp.get_secret("SUPER_ADMIN_ID")
+        or os.getenv("SUPER_ADMIN_ID", "")
+        or str(DEFAULT_SUPER_ADMIN_ID)
+    )
+    super_admin_id_str = str(super_admin_id_val).strip()
+
+    super_admin_email_val = (
+        utils_gcp.get_secret("SUPER_ADMIN_EMAIL")
+        or os.getenv("SUPER_ADMIN_EMAIL", "")
+    )
+    super_admin_email_env = str(super_admin_email_val).strip().lower()
 
     tg_id = user.get("telegram_chat_id")
-    if tg_id is not None and super_admin_id_env:
+    if tg_id is not None and super_admin_id_str:
         try:
-            if int(tg_id) == int(super_admin_id_env):
+            if int(tg_id) == int(super_admin_id_str):
                 return True
         except (TypeError, ValueError):
             pass
