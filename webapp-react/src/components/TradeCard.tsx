@@ -1,5 +1,5 @@
 import React from 'react';
-import { Share2, TrendingUp, TrendingDown, ChevronDown } from 'lucide-react';
+import { Share2, TrendingUp, TrendingDown, ChevronDown, Sparkles, Zap, Lightbulb } from 'lucide-react';
 import { formatPrice } from '../utils/formatters';
 import TradeSetupChart from './TradeSetupChart';
 
@@ -47,6 +47,14 @@ const TradeCard: React.FC<TradeCardProps> = ({ trade, type, activeTab, hideDolla
   const markPrice = Number(trade.current_price || trade.mark_price || trade.exit_price || 0);
   const marketValue = Number(trade.market_value) || (Number(trade.qty || 0) * (markPrice || Number(trade.entry_price || 0)));
 
+  const stratLower = String(trade.strategy || '').toLowerCase();
+  const isAiPick = trade.source === 'ai_pick' || stratLower.includes('ai') || stratLower.includes('recommendation');
+  const sourceLabel = isAiPick ? 'AI Pick' : (trade.strategy || 'Strategy');
+  const aiMetricPills = String(trade.ai_metrics_summary || '')
+    .split('|')
+    .map((s) => s.trim())
+    .filter((s) => s && !s.toLowerCase().startsWith('price:'));
+
   const isClickable = activeTab === 'active';
 
   return (
@@ -57,10 +65,20 @@ const TradeCard: React.FC<TradeCardProps> = ({ trade, type, activeTab, hideDolla
             {type === 'stock' ? '🦙' : '🪙'}
           </div>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center flex-wrap gap-2">
               <h4 className="font-bold text-white text-lg leading-tight">
                 {(trade.symbol || '').split('/')[0]}
               </h4>
+              <span
+                className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider rounded-md border inline-flex items-center gap-1 ${
+                  isAiPick
+                    ? 'bg-purple-500/15 text-purple-300 border-purple-500/30'
+                    : 'bg-cyan-500/10 text-cyan-300 border-cyan-500/25'
+                }`}
+              >
+                {isAiPick ? <Sparkles size={10} /> : <Zap size={10} />}
+                {sourceLabel}
+              </span>
               {activeTab === 'active' && onClosePosition && (
                 <button
                   onClick={(e) => {
@@ -151,6 +169,37 @@ const TradeCard: React.FC<TradeCardProps> = ({ trade, type, activeTab, hideDolla
         <div>SL: {trade.sl_price > 0 ? `$${formatPrice(trade.sl_price)} (-${sl_pct.toFixed(0)}%)` : 'Not Set'}</div>
         <div>TP: {trade.tp_price > 0 ? `$${formatPrice(trade.tp_price)} (+${tp_pct.toFixed(0)}%)` : 'Not Set'}</div>
       </div>
+
+      {activeTab === 'active' && isAiPick && trade.ai_rationale && (
+        <div className="mt-4 bg-purple-500/[0.06] border border-purple-500/20 rounded-xl p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-purple-300">
+              <Lightbulb size={13} className="text-amber-300" />
+              AI Thesis
+            </div>
+            {trade.ai_timeframe && (
+              <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 bg-white/5 px-2 py-0.5 rounded-md border border-white/10">
+                {trade.ai_timeframe}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-gray-200 leading-relaxed">
+            {trade.ai_rationale}
+          </p>
+          {aiMetricPills.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-0.5">
+              {aiMetricPills.map((pill, i) => (
+                <span
+                  key={i}
+                  className="text-[10px] font-semibold text-gray-300 bg-white/5 border border-white/10 rounded-md px-2 py-0.5"
+                >
+                  {pill}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       
       {isExpanded && (
         <div className="mt-6 pt-6 border-t border-white/5 space-y-4 cursor-default" onClick={e => e.stopPropagation()}>

@@ -938,6 +938,7 @@ def get_open_trades():
                 # Batch-load open DB metadata in a single session (avoids N+1 queries and unnecessary /v2/orders calls)
                 active_meta = {}
                 theo_meta = {}
+                ai_rec_meta = {}
                 try:
                     with database.db_session() as conn:
                         c = conn.cursor()
@@ -949,6 +950,26 @@ def get_open_trades():
                         for row in c.fetchall():
                             if row[0] and row[0] not in theo_meta:
                                 theo_meta[row[0]] = row
+                        pos_syms = list({str(p.get("symbol") or "").upper() for p in positions if p.get("symbol")})
+                        if pos_syms:
+                            placeholders = ",".join(["?"] * len(pos_syms))
+                            c.execute(f"""
+                                SELECT symbol, rationale, metrics_summary, estimated_timeframe, status, created_at
+                                FROM AIRecommendations
+                                WHERE LOWER(category) = 'stock' AND UPPER(symbol) IN ({placeholders})
+                                ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, created_at DESC
+                            """, tuple(pos_syms))
+                            for row in c.fetchall():
+                                s_u = str(row[0] or "").upper()
+                                if s_u and s_u not in ai_rec_meta:
+                                    raw_rat = str(row[1] or "").strip()
+                                    # Strip any internal close/rescan footer so the original AI thesis stays clean
+                                    clean_rat = raw_rat.split("\n\n[")[0].strip()
+                                    ai_rec_meta[s_u] = {
+                                        "rationale": clean_rat,
+                                        "metrics_summary": str(row[2] or "").strip(),
+                                        "estimated_timeframe": str(row[3] or "").strip(),
+                                    }
                 except Exception as db_err:
                     print(f"Alpaca DB batch lookup error: {db_err}")
 
@@ -1016,6 +1037,9 @@ def get_open_trades():
                     qty_val = float(p.get("qty", 0))
                     mark_val = float(p.get("current_price", 0))
                     market_val = float(p.get("market_value") or (qty_val * mark_val))
+                    strat_low = str(strategy or "").lower()
+                    is_ai_pick = ("ai" in strat_low) or ("recommendation" in strat_low)
+                    ai_info = ai_rec_meta.get(str(sym or "").upper()) if is_ai_pick else None
                     trades.append({
                         "id": p.get("asset_id", f"alpaca-{p.get('symbol')}"),
                         "type": "stock",
@@ -1030,7 +1054,11 @@ def get_open_trades():
                         "tp_price": tp_price,
                         "sl_price": sl_price,
                         "open_time": open_time,
-                        "strategy": strategy
+                        "strategy": strategy,
+                        "source": "ai_pick" if is_ai_pick else "strategy",
+                        "ai_rationale": ai_info["rationale"] if ai_info else "",
+                        "ai_metrics_summary": ai_info["metrics_summary"] if ai_info else "",
+                        "ai_timeframe": ai_info["estimated_timeframe"] if ai_info else "",
                     })
             return trades
 
