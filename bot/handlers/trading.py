@@ -925,6 +925,8 @@ async def open_trades(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         sym = p['symbol']
                         qty = float(p['qty'])
                         entry = float(p['avg_entry_price'])
+                        curr_price = float(p.get('current_price') or entry)
+                        market_val = float(p.get('market_value') or (qty * curr_price))
                         upnl = float(p['unrealized_pl'])
                         side = p['side'].upper()
                         
@@ -967,12 +969,18 @@ async def open_trades(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         sl_str_formatted = f"${sl_price:.2f} ({sl_pct_val:+.0f}%)" if sl_price > 0 else "None"
                         tp_str_formatted = f"${tp_price:.2f} ({tp_pct_val:+.0f}%)" if tp_price > 0 else "None"
                         entry_str_formatted = f"${entry:.2f}"
+                        market_val_formatted = f"${market_val:,.2f}"
+                        qty_formatted = f"{qty:.4f}".rstrip("0").rstrip(".") or "0"
+                        curr_price_formatted = f"${curr_price:,.2f}"
                         
                         upnl_v2 = escape_md_v2(upnl_str)
                         roe_v2 = escape_md_v2(f"{roe:+.2f}%")
                         target_pnl_v2 = escape_md_v2(target_pnl_str)
                         target_roe_v2 = escape_md_v2(target_roe_str)
                         sym_v2 = escape_md_v2(sym)
+                        market_val_v2 = escape_md_v2(market_val_formatted)
+                        qty_v2 = escape_md_v2(qty_formatted)
+                        curr_price_v2 = escape_md_v2(curr_price_formatted)
                         
                         sl_str = escape_md_v2(sl_str_formatted)
                         tp_str = escape_md_v2(tp_str_formatted)
@@ -982,6 +990,7 @@ async def open_trades(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         caption = (
                             f"{'🟢' if side == 'LONG' else '🔴'} {sym_link} *\\({side.upper()}\\)*\n"
                             f"Current PnL: {roe_v2} \\(||{upnl_v2}||\\) of {target_roe_v2} \\(||{target_pnl_v2}||\\)\n"
+                            f"Market Value: ||{market_val_v2}|| • Qty: `{qty_v2}` @ `{curr_price_v2}`\n"
                             f"• Entry: `{entry_str}` \\| SL: `{sl_str}` \\| TP: `{tp_str}`"
                         )
                         
