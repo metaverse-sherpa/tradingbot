@@ -127,7 +127,7 @@ const TradeCard: React.FC<TradeCardProps> = ({ trade, type, activeTab, hideDolla
               </span>
             </div>
             <div>
-              <span className="text-gray-500 uppercase tracking-wider text-[10px] font-bold mr-1.5">Total P/L</span>
+              <span className="text-gray-500 uppercase tracking-wider text-[10px] font-bold mr-1.5">Unrealized P/L</span>
               <span
                 onClick={(e) => { if (onTogglePrivacy) { e.stopPropagation(); onTogglePrivacy(); } }}
                 className={`font-mono font-bold ${pnlColor} ${hideDollars ? 'blur-sm opacity-70 select-none' : ''} ${onTogglePrivacy ? 'cursor-pointer hover:opacity-80' : ''}`}
