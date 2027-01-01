@@ -463,6 +463,7 @@ const Dashboard: React.FC = () => {
                     isExpanded={isExpanded}
                     onToggleExpand={() => setExpandedTradeId(isExpanded ? null : tradeId)}
                     onShare={() => setShareTrade({ trade, type: 'stock', roe: trade.roe || 0, pnl: trade.unrealized_pnl || 0 })}
+                    onTogglePrivacy={togglePrivacy}
                     onClosePosition={(t) => setConfirmCloseTrade(t)}
                   />
                 );

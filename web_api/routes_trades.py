@@ -1013,14 +1013,18 @@ def get_open_trades():
                                     except Exception:
                                         pass
 
+                    qty_val = float(p.get("qty", 0))
+                    mark_val = float(p.get("current_price", 0))
+                    market_val = float(p.get("market_value") or (qty_val * mark_val))
                     trades.append({
                         "id": p.get("asset_id", f"alpaca-{p.get('symbol')}"),
                         "type": "stock",
                         "symbol": p.get("symbol"),
                         "side": p.get("side", "long").upper(),
-                        "qty": float(p.get("qty", 0)),
+                        "qty": qty_val,
                         "entry_price": float(p.get("avg_entry_price", 0)),
-                        "mark_price": float(p.get("current_price", 0)),
+                        "mark_price": mark_val,
+                        "market_value": market_val,
                         "unrealized_pnl": float(p.get("unrealized_pl", 0)),
                         "roe": float(p.get("unrealized_plpc", 0)) * 100,
                         "tp_price": tp_price,
@@ -1039,14 +1043,17 @@ def get_open_trades():
             local_alpaca_trades = database.get_open_alpaca_trades_by_user(tg_id)
             for t in local_alpaca_trades:
                 if not any(p.get("symbol") == t.get("symbol") for p in open_positions):
+                    local_qty = float(t.get("qty", 0))
+                    local_entry = float(t.get("entry_price", 0))
                     open_positions.append({
                         "id": f"local-{t.get('id')}",
                         "type": "stock",
                         "symbol": t.get("symbol"),
                         "side": "LONG",
-                        "qty": float(t.get("qty", 0)),
-                        "entry_price": float(t.get("entry_price", 0)),
-                        "mark_price": float(t.get("entry_price", 0)),
+                        "qty": local_qty,
+                        "entry_price": local_entry,
+                        "mark_price": local_entry,
+                        "market_value": local_qty * local_entry,
                         "unrealized_pnl": 0.0,
                         "roe": 0.0,
                         "tp_price": float(t.get("tp_price", 0.0) or 0.0),

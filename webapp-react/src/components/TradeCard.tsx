@@ -29,19 +29,24 @@ interface TradeCardProps {
 
 const TradeCard: React.FC<TradeCardProps> = ({ trade, type, activeTab, hideDollars, isExpanded, onToggleExpand, onShare, onTogglePrivacy, onClosePosition }) => {
   const isLong = trade.side?.toUpperCase() === 'LONG' || trade.side?.toUpperCase() === 'BUY';
-  const isProfit = (trade.unrealized_pnl >= 0 || trade.pnl_raw >= 0);
+  const roe = Number(activeTab === 'active' ? (trade.roe ?? 0) : (trade.pnl_pct ?? 0));
+  const pnlRaw = Number(activeTab === 'active' ? (trade.unrealized_pnl ?? 0) : (trade.pnl_raw ?? 0));
+  const isProfit = pnlRaw !== 0 ? pnlRaw >= 0 : roe >= 0;
   const pnlColor = isProfit ? 'text-emerald-400' : 'text-rose-400';
-  
-  const roe = activeTab === 'active' ? trade.roe : trade.pnl_pct;
-  const pnlRaw = activeTab === 'active' ? trade.unrealized_pnl : trade.pnl_raw;
-  
-  // Calculate mock % for target if we don't have the exact risk ratio 
+
+  const formatSignedDollar = (val: number) => {
+    const sign = val >= 0 ? '+' : '-';
+    return `${sign}$${Math.abs(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
+
+  // Calculate % for target/stop
   const tp_pct = trade.entry_price > 0 && trade.tp_price > 0 ? Math.abs((trade.tp_price - trade.entry_price) / trade.entry_price * 100) : 0;
   const sl_pct = trade.entry_price > 0 && trade.sl_price > 0 ? Math.abs((trade.sl_price - trade.entry_price) / trade.entry_price * 100) : 0;
   const targetDollar = trade.qty && trade.tp_price ? Math.abs(trade.tp_price - trade.entry_price) * trade.qty : 0;
-  
-  const markPrice = trade.current_price || trade.mark_price || trade.exit_price || 0;
-  
+
+  const markPrice = Number(trade.current_price || trade.mark_price || trade.exit_price || 0);
+  const marketValue = Number(trade.market_value) || (Number(trade.qty || 0) * (markPrice || Number(trade.entry_price || 0)));
+
   const isClickable = activeTab === 'active';
 
   return (
@@ -87,21 +92,21 @@ const TradeCard: React.FC<TradeCardProps> = ({ trade, type, activeTab, hideDolla
           </button>
           <div>
             <p className={`font-bold text-lg leading-tight flex items-center justify-end gap-1 ${pnlColor}`}>
-              {isProfit ? '+' : ''}{roe?.toFixed(2)}% <span className="text-xs text-gray-500 font-normal">{trade.tp_price > 0 ? `of ${tp_pct.toFixed(0)}%` : 'No Target'}</span>
+              {roe >= 0 ? '+' : ''}{roe.toFixed(2)}% <span className="text-xs text-gray-500 font-normal">{trade.tp_price > 0 ? `of ${tp_pct.toFixed(0)}%` : 'No Target'}</span>
             </p>
             {hideDollars ? (
               <p 
                 onClick={(e) => { if (onTogglePrivacy) { e.stopPropagation(); onTogglePrivacy(); } }} 
                 className={`text-xs text-gray-500 mt-1 blur-sm opacity-70 select-none ${onTogglePrivacy ? 'cursor-pointer' : 'pointer-events-none'}`}
               >
-                +***.** <span className="text-gray-500">/ +***.**</span>
+                +$**.** <span className="text-gray-500">/ +$**.**</span>
               </p>
             ) : (
               <p 
                 onClick={(e) => { if (onTogglePrivacy) { e.stopPropagation(); onTogglePrivacy(); } }} 
-                className={`text-xs ${pnlColor} mt-1 ${onTogglePrivacy ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''}`}
+                className={`text-xs font-semibold ${pnlColor} mt-1 ${onTogglePrivacy ? 'cursor-pointer hover:opacity-80 transition-opacity' : ''}`}
               >
-                {isProfit ? '+' : ''}${pnlRaw?.toFixed(2)} <span className="text-gray-500">/ {trade.tp_price > 0 ? `+$${targetDollar.toFixed(2)}` : 'No Target'}</span>
+                {formatSignedDollar(pnlRaw)} <span className="text-gray-500 font-normal">/ {trade.tp_price > 0 ? `+$${targetDollar.toFixed(2)}` : 'No Target'}</span>
               </p>
             )}
           </div>
@@ -109,7 +114,37 @@ const TradeCard: React.FC<TradeCardProps> = ({ trade, type, activeTab, hideDolla
         </div>
       </div>
 
-      <div className="flex justify-between items-center mt-6 text-xs text-gray-400 font-mono">
+      {activeTab === 'active' && (
+        <div className="mt-4 pt-3 border-t border-white/5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-4">
+            <div>
+              <span className="text-gray-500 uppercase tracking-wider text-[10px] font-bold mr-1.5">Market Value</span>
+              <span
+                onClick={(e) => { if (onTogglePrivacy) { e.stopPropagation(); onTogglePrivacy(); } }}
+                className={`font-mono font-bold text-white ${hideDollars ? 'blur-sm opacity-70 select-none' : ''} ${onTogglePrivacy ? 'cursor-pointer hover:opacity-80' : ''}`}
+              >
+                {hideDollars ? '$***.**' : `$${marketValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+              </span>
+            </div>
+            <div>
+              <span className="text-gray-500 uppercase tracking-wider text-[10px] font-bold mr-1.5">Total P/L</span>
+              <span
+                onClick={(e) => { if (onTogglePrivacy) { e.stopPropagation(); onTogglePrivacy(); } }}
+                className={`font-mono font-bold ${pnlColor} ${hideDollars ? 'blur-sm opacity-70 select-none' : ''} ${onTogglePrivacy ? 'cursor-pointer hover:opacity-80' : ''}`}
+              >
+                {hideDollars ? '+$**.**' : formatSignedDollar(pnlRaw)}
+              </span>
+            </div>
+          </div>
+          {Number(trade.qty || 0) > 0 && (
+            <div className="text-[11px] text-gray-400 font-mono">
+              Qty: {Number(trade.qty).toFixed(4).replace(/\.?0+$/, '')}{markPrice > 0 ? ` @ $${formatPrice(markPrice)}` : ''}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className={`flex justify-between items-center ${activeTab === 'active' ? 'mt-3' : 'mt-6'} text-xs text-gray-400 font-mono`}>
         <div>SL: {trade.sl_price > 0 ? `$${formatPrice(trade.sl_price)} (-${sl_pct.toFixed(0)}%)` : 'Not Set'}</div>
         <div>TP: {trade.tp_price > 0 ? `$${formatPrice(trade.tp_price)} (+${tp_pct.toFixed(0)}%)` : 'Not Set'}</div>
       </div>
