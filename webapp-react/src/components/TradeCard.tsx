@@ -134,6 +134,9 @@ const TradeCard: React.FC<TradeCardProps> = ({ trade, type, activeTab, hideDolla
               >
                 {hideDollars ? '+$**.**' : formatSignedDollar(pnlRaw)}
               </span>
+              <span className={`font-mono font-semibold ml-1.5 ${pnlColor}`}>
+                ({roe >= 0 ? '+' : ''}{roe.toFixed(2)}%)
+              </span>
             </div>
           </div>
           {Number(trade.qty || 0) > 0 && (
